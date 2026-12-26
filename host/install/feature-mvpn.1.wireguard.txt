@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+
+[ "$MVPN_WIREGUARD" = yes ] || exit 0
+
+for inputName in MVPN_WIREGUARD_PORT MVPN_POOL_IPV4_WIREGUARD MVPN_POOL_IPV6_WIREGUARD ; do
+	[ -n "${!inputName:-}" ] || { echo "ERROR: MVPN_WIREGUARD is yes and $inputName is not set in the instance project" >&2 ; exit 1 ; }
+done
+
+pkg install -y wireguard-tools gnu-ipcalc
+
+# the server takes the last address of its pool
+wireguardAddress="$( ipcalc --no-decorate --maxaddr "$MVPN_POOL_IPV4_WIREGUARD" )/${MVPN_POOL_IPV4_WIREGUARD##*/}, $MVPN_POOL_IPV6_WIREGUARD"
+
+[ -d /usr/local/etc/wireguard ] || ( umask 077 && mkdir -p /usr/local/etc/wireguard )
+if [ -f /usr/local/etc/wireguard/wg0.conf ] ; then
+	# the conf holds the server key and the peers: only its address line is renewed, and cat keeps its owner and mode
+	(
+		confTemp="$( mktemp /usr/local/etc/wireguard/wg0.conf.XXXXXX )"
+		trap 'rm -f -- "$confTemp"' EXIT
+		awk -v addressLine="Address = $wireguardAddress" '/^Address[[:space:]]*=/ { next ; } { print ; } /^\[Interface\]/ { print addressLine ; }' /usr/local/etc/wireguard/wg0.conf > "$confTemp"
+		cat "$confTemp" > /usr/local/etc/wireguard/wg0.conf
+	)
+else
+	# a new host takes the key the instance project holds, else makes its own, which the key command of the package reports back
+	wireguardKey="${MVPN_WIREGUARD_PKEY:-}"
+	[ -n "$wireguardKey" ] || wireguardKey="$( wg genkey )"
+	[ -n "$wireguardKey" ] || { echo "ERROR: MVPN_WIREGUARD is yes and wg genkey gave no key" >&2 ; exit 1 ; }
+	( umask 077 && printf '%s\n' '[Interface]' "Address = $wireguardAddress" "PrivateKey = $wireguardKey" "ListenPort = $MVPN_WIREGUARD_PORT" 'Table = off' > /usr/local/etc/wireguard/wg0.conf )
+fi
+
+# what the firewall rule file and the machine read of this protocol
+mkdir -p /usr/local/etc/mvpn
+printf '%s\n' "mvpnWireguardPort=$MVPN_WIREGUARD_PORT" "mvpnWireguardPoolIpv4=$MVPN_POOL_IPV4_WIREGUARD" "mvpnWireguardPoolIpv6=$MVPN_POOL_IPV6_WIREGUARD" > /usr/local/etc/mvpn/wireguard.conf
+
+sysrc wireguard_interfaces="wg0"
+service wireguard enable

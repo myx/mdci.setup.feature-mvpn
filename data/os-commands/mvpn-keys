@@ -1,0 +1,6 @@
+#!/bin/sh
+# Prints the server key of each tunnel conf this host holds, one line a key: mvpn-server-key:<protocol>:<key>.
+# The mvpn-keys command of the package reads it over ssh. It prints secrets: run it as root, and send its output nowhere else.
+for keyPair in wireguard:/usr/local/etc/wireguard/wg0.conf amneziawg:/usr/local/etc/amnezia/awg0.conf ; do
+	[ ! -f "${keyPair#*:}" ] || sed -n "s/^PrivateKey = /mvpn-server-key:${keyPair%%:*}:/p" "${keyPair#*:}"
+done

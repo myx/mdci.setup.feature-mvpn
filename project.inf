@@ -1,0 +1,34 @@
+Name: setup.feature-mvpn
+Requires: \
+	standard/setup.machine-freebsd \
+	standard/setup.feature-myx.common \
+
+Provides: \
+	standard/setup.feature-mvpn \
+	\
+	image-install:exec-update-before:host/install/feature-mvpn.0.switches.txt \
+	image-install:exec-update-before:host/install/feature-mvpn.1.ike.txt \
+	image-install:exec-update-before:host/install/feature-mvpn.1.wireguard.txt \
+	image-install:exec-update-before:host/install/feature-mvpn.1.amneziawg.txt \
+	\
+	image-prepare:sync-source-files:.:data/mvpn-swanctl:mvpn-swanctl \
+	image-install:deploy-sync-files:mvpn-swanctl:/usr/local/mdci-files/mvpn-swanctl \
+	\
+	image-install:context-variable:MVPN_WIREGUARD_PORT:define:40127 \
+	\
+	image-install:context-variable:MVPN_AMNEZIAWG_JC:define:7 \
+	image-install:context-variable:MVPN_AMNEZIAWG_JMIN:define:50 \
+	image-install:context-variable:MVPN_AMNEZIAWG_JMAX:define:1000 \
+	image-install:context-variable:MVPN_AMNEZIAWG_S1:define:86 \
+	image-install:context-variable:MVPN_AMNEZIAWG_S2:define:574 \
+	image-install:context-variable:MVPN_AMNEZIAWG_H1:define:1234567890 \
+	image-install:context-variable:MVPN_AMNEZIAWG_H2:define:1357924680 \
+	image-install:context-variable:MVPN_AMNEZIAWG_H3:define:2468013579 \
+	image-install:context-variable:MVPN_AMNEZIAWG_H4:define:987654321 \
+
+Declares: \
+	custom-commands-path:sh-scripts \
+
+Keywords: \
+	mvpn \
+	vpn \

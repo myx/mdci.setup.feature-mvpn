@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+
+[ "$MVPN_AMNEZIAWG" = yes ] || exit 0
+
+for inputName in MVPN_AMNEZIAWG_PORT MVPN_POOL_IPV4_AMNEZIAWG MVPN_POOL_IPV6_AMNEZIAWG MVPN_AMNEZIAWG_JC MVPN_AMNEZIAWG_JMIN MVPN_AMNEZIAWG_JMAX MVPN_AMNEZIAWG_S1 MVPN_AMNEZIAWG_S2 MVPN_AMNEZIAWG_H1 MVPN_AMNEZIAWG_H2 MVPN_AMNEZIAWG_H3 MVPN_AMNEZIAWG_H4 ; do
+	[ -n "${!inputName:-}" ] || { echo "ERROR: MVPN_AMNEZIAWG is yes and $inputName is not set in the instance project" >&2 ; exit 1 ; }
+done
+
+pkg install -y amnezia-kmod amnezia-tools gnu-ipcalc
+
+[ -d /usr/local/etc/amnezia ] || ( umask 077 && mkdir -p /usr/local/etc/amnezia )
+
+# the key the instance project holds, else the key of the conf the host holds, else a key made here, which the key command of the package reports back
+amneziawgKey="${MVPN_AMNEZIAWG_PKEY:-}"
+[ -n "$amneziawgKey" ] || [ ! -f /usr/local/etc/amnezia/awg0.conf ] || amneziawgKey="$( sed -n 's/^PrivateKey = //p' /usr/local/etc/amnezia/awg0.conf )"
+[ -n "$amneziawgKey" ] || amneziawgKey="$( awg genkey )"
+[ -n "$amneziawgKey" ] || { echo "ERROR: MVPN_AMNEZIAWG is yes and awg genkey gave no key" >&2 ; exit 1 ; }
+
+# the conf is written whole: the application puts its peers back when it starts. cat keeps the owner and mode of a conf that exists
+[ -f /usr/local/etc/amnezia/awg0.conf ] || ( umask 077 && : > /usr/local/etc/amnezia/awg0.conf )
+printf '%s\n' \
+	'[Interface]' \
+	"PrivateKey = $amneziawgKey" \
+	"ListenPort = $MVPN_AMNEZIAWG_PORT" \
+	"Address = $( ipcalc --no-decorate --maxaddr "$MVPN_POOL_IPV4_AMNEZIAWG" )/${MVPN_POOL_IPV4_AMNEZIAWG##*/}, $MVPN_POOL_IPV6_AMNEZIAWG" \
+	'Table = off' \
+	"Jc = $MVPN_AMNEZIAWG_JC" \
+	"Jmin = $MVPN_AMNEZIAWG_JMIN" \
+	"Jmax = $MVPN_AMNEZIAWG_JMAX" \
+	"S1 = $MVPN_AMNEZIAWG_S1" \
+	"S2 = $MVPN_AMNEZIAWG_S2" \
+	"H1 = $MVPN_AMNEZIAWG_H1" \
+	"H2 = $MVPN_AMNEZIAWG_H2" \
+	"H3 = $MVPN_AMNEZIAWG_H3" \
+	"H4 = $MVPN_AMNEZIAWG_H4" \
+	> /usr/local/etc/amnezia/awg0.conf
+
+# what the firewall rule file and the machine read of this protocol
+mkdir -p /usr/local/etc/mvpn
+printf '%s\n' "mvpnAmneziawgPort=$MVPN_AMNEZIAWG_PORT" "mvpnAmneziawgPoolIpv4=$MVPN_POOL_IPV4_AMNEZIAWG" "mvpnAmneziawgPoolIpv6=$MVPN_POOL_IPV6_AMNEZIAWG" > /usr/local/etc/mvpn/amneziawg.conf
+
+# the amnezia rc service loads the kernel module itself and brings awg0 up
+service amnezia enable
+sysrc amnezia_interfaces="awg0"
