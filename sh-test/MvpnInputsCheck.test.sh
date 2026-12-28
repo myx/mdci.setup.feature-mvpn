@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 #
-# No input of the feature fails silently. Every MVPN_ name a fragment reads is
-# found by reading the fragments, and each must be one of three: named in a
-# loud guard of a fragment, defined with a value in project.inf, or listed here
-# as one that may be empty, with the reason.
-# A loud guard is a for list at the start of a line, a test of the form
-# [ -n "${NAME:-}" ] || { echo "ERROR, or a case over "${NAME:-}".
+# Every MVPN_ name a fragment reads is in a loud guard, has a default in
+# project.inf, or is listed here as may-be-empty. A loud guard is a for list at a
+# line start, [ -n "${NAME:-}" ] || { echo "ERROR, or a case over "${NAME:-}".
 
+[ -z "${LC_ALL:-}" ] || { LANG="$LC_ALL" ; export LANG ; unset LC_ALL ; } ; LC_COLLATE=C ; export LC_COLLATE
 set -eu
 
 featureRoot="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -31,7 +29,7 @@ guardedNames=" $( {
 	sed -n 's/^case "\${\(MVPN_[A-Z0-9_]*\):-}" in$/\1/p' "$featureRoot"/host/install/feature-mvpn.*.txt
 } | tr '\n' ' ' )"
 definedNames=" $( sed -n 's/^.*context-variable:\(MVPN_[A-Z0-9_]*\):define:.*$/\1/p' "$featureRoot/project.inf" | tr '\n' ' ' )"
-readNames="$( cat "$featureRoot"/host/install/feature-mvpn.*.txt | grep -o 'MVPN_[A-Z0-9_]*' | sort -u )"
+readNames="$( grep -h -o 'MVPN_[A-Z0-9_]*' "$featureRoot"/host/install/feature-mvpn.*.txt | sort -u )"
 
 check "the fragments read some names, and some are guarded and some defined" '[ -n "$readNames" ] && [ "$guardedNames" != " " ] && [ "$definedNames" != " " ]'
 for inputName in $readNames ; do
@@ -40,6 +38,9 @@ done
 for inputName in $definedNames ; do
 	check "$inputName, which has a default, is read by a fragment" 'case " $( echo $readNames ) " in (*" $inputName "*) true ;; (*) false ;; esac'
 done
+
+# whether a host is in a mesh is said by its mvpn-mesh rows alone
+check "no file of the feature holds the old mesh switch" '! grep -r -q -w "MVPN_MESH" "$featureRoot/project.inf" "$featureRoot/host" "$featureRoot/data" "$featureRoot/sh-scripts" "$featureRoot/sh-lib" "$featureRoot/builders"'
 
 echo "$failCount failed"
 [ "$failCount" = 0 ]

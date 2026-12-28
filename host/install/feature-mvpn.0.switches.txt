@@ -9,4 +9,4 @@ for switchName in MVPN_IKEV2 MVPN_IKEV1 MVPN_WIREGUARD MVPN_AMNEZIAWG MVPN_SSTP 
 done
 
 [ "$MVPN_SSTP" = no ] || { echo "ERROR: MVPN_SSTP is yes, and this package has no SSTP server yet" >&2 ; exit 1 ; }
-[ "$MVPN_OPENVPN" = no ] || { echo "ERROR: MVPN_OPENVPN is yes, and this package has no OpenVPN server yet" >&2 ; exit 1 ; }
+[ "$MVPN_OPENVPN" = no ] || [ -d "${MDCI_FILES_PATH:-}/mvpn-openvpn" ] || { echo "ERROR: MVPN_OPENVPN is yes, and only the machine package has an OpenVPN server: a node serves none" >&2 ; exit 1 ; }

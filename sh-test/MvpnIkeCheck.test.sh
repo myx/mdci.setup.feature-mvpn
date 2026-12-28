@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 #
-# The IKE fragment works where MVPN_IKEV2 or MVPN_IKEV1 is yes. It puts
-# swanctl.conf together from the template of each protocol that is on, fills the
-# RADIUS client settings, and stops loudly on a missing input or ports tree.
-# It runs the way the deploy runs it, with /usr/local/etc and /usr/ports moved
-# into the check folder and the host commands replaced by stubs that log.
-# The stub folder stands before the PATH of the caller: a command of the
-# fragment that no stub names runs as the host has it.
+# The IKE fragment and rule file, run the way the deploy runs them, with
+# /usr/local/etc and /usr/ports moved into the check folder and commands stubbed.
+# The stub folder stands before the PATH of the caller: a command that no stub
+# names runs as the host has it.
 
+[ -z "${LC_ALL:-}" ] || { LANG="$LC_ALL" ; export LANG ; unset LC_ALL ; } ; LC_COLLATE=C ; export LC_COLLATE
 set -eu
 
 featureRoot="$( cd "$( dirname "$0" )/.." && pwd )"

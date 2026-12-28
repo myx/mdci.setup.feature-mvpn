@@ -1,0 +1,31 @@
+#!/bin/sh
+# Takes <mesh>:<role> words. Prints the public keys of this host for each, one line a key:
+# mvpn-mesh-key:<mesh>:<pub|wg.pub>:<key>. A key the host lacks is made first, and no private key is printed.
+# The mvpn-mesh-keys command of the package runs it over ssh, as root.
+[ -z "${LC_ALL:-}" ] || { LANG="$LC_ALL" ; export LANG ; unset LC_ALL ; } ; LC_COLLATE=C ; export LC_COLLATE
+set -e
+for meshPair ; do
+	meshName="${meshPair%%:*}"
+	if [ "${meshPair#*:}" = node ] ; then
+		# a key that was cut off while written is made again, and kept beside
+		if ! openssl rsa -in "/usr/local/etc/tinc/$meshName/rsa_key.priv" -check -noout < /dev/null > /dev/null 2>&1 ; then
+			# this script arrives on stdin: a command that reads it is given another input
+			command -v tincd > /dev/null 2>&1 || pkg install -y tinc < /dev/null >&2
+			mkdir -p "/usr/local/etc/tinc/$meshName"
+			[ -f "/usr/local/etc/tinc/$meshName/tinc.conf" ] || touch "/usr/local/etc/tinc/$meshName/tinc.conf"
+			[ ! -f "/usr/local/etc/tinc/$meshName/rsa_key.priv" ] || mv -f "/usr/local/etc/tinc/$meshName/rsa_key.priv" "/usr/local/etc/tinc/$meshName/rsa_key.priv.broken"
+			echo "" | tincd -n "$meshName" -K >&2
+		fi
+		# the form the mesh list carries: the public key as bare base64
+		echo "mvpn-mesh-key:$meshName:pub:$( openssl rsa -in "/usr/local/etc/tinc/$meshName/rsa_key.priv" -pubout -outform DER | base64 | tr -d '\n' )"
+		# a node that serves WireGuard: its clients connect to this key
+		[ ! -f /usr/local/etc/wireguard/wg0.conf ] || echo "mvpn-mesh-key:$meshName:wg.pub:$( sed -n 's/^PrivateKey = //p' /usr/local/etc/wireguard/wg0.conf | wg pubkey )"
+	else
+		if [ ! -s "/usr/local/etc/wireguard/$meshName.key" ] ; then
+			command -v wg > /dev/null 2>&1 || pkg install -y wireguard-tools < /dev/null >&2
+			( umask 077 && mkdir -p /usr/local/etc/wireguard && wg genkey < /dev/null > "/usr/local/etc/wireguard/$meshName.key.new" )
+			mv -f "/usr/local/etc/wireguard/$meshName.key.new" "/usr/local/etc/wireguard/$meshName.key"
+		fi
+		echo "mvpn-mesh-key:$meshName:pub:$( wg pubkey < "/usr/local/etc/wireguard/$meshName.key" )"
+	fi
+done

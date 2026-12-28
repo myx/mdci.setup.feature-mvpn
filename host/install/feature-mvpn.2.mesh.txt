@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+
+# the mesh lists the deploy brought, one a mesh the host is a member of. A host in no mesh brings none
+for meshFile in "$MDCI_FILES_PATH"/mvpn-mesh/*.json ; do
+	[ -f "$meshFile" ] || continue
+	meshName="${meshFile##*/}"
+	/usr/local/sbin/mvpn-mesh apply "${meshName%.json}" < "$meshFile"
+done

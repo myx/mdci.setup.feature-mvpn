@@ -31,9 +31,54 @@ A missing one stops the fragment of its protocol with a message that names it.
 
 A tunnel makes its own server key on the host at the first deploy and keeps it there. `mvpn-keys.fn.sh <instance project path under source>` then brings the keys into `secrets/` of the instance project and names the `project.inf` lines to add. With those lines in, a rebuilt host gets the same keys. The command prints no key.
 
+## A mesh
+
+A mesh joins hosts over an open network. A node runs tinc and connects to every other node. A client is this feature connecting by WireGuard to one node. A host is in a mesh because `mvpn-mesh` rows say so, and by no other switch.
+
+One project declares the mesh, a line each under `Provides`:
+
+```
+mvpn-mesh:<mesh>:network4:10.255.0.0/24 \
+mvpn-mesh:<mesh>:network6:fc10:ffff::/64 \
+mvpn-mesh:<mesh>:port:656 \
+mvpn-mesh:<mesh>:mtu:1420 \
+```
+
+The mesh name is at most 14 characters of `a-z`, `0-9` and `-`, starting with a letter. Each member project says, under `Provides`:
+
+| Row, after `mvpn-mesh:<mesh>:` | Says | Needed |
+| --- | --- | --- |
+| `member:<host>` | the name the host answers to as `hostname` | yes |
+| `role:node` or `role:client` | what it is in the mesh | yes |
+| `ip4:<address>`, `ip6:<address>` | its address in the mesh networks | yes |
+| `group:<name>` | members of one group know each other; without it the group is `default` | no |
+| `subnet4:<cidr>`, `subnet6:<cidr>` | what a node routes to the mesh; it holds the pools of the node | with pools |
+| `via:<node host>` | the node a client connects to | where several nodes serve WireGuard |
+| `external:<host>` | a member the workspace does not deploy | for such a member |
+
+A member project that the workspace deploys also takes its built list:
+
+```
+image-prepare:sync-export-files:<project path>/mvpn-mesh:mvpn-mesh
+image-install:deploy-sync-files:mvpn-mesh:/usr/local/mdci-files/mvpn-mesh
+```
+
+Its public key stands in `keys/mvpn-mesh/<mesh>.pub` of the member project. A node that clients connect to also has `keys/mvpn-mesh/<mesh>.wg.pub`, the public key of its WireGuard server. A client sets every protocol switch to `no`.
+
+The commands of the rig:
+
+- `mvpn-mesh-keys.fn.sh <instance project path under source>` reads the public keys of a member from its host into `keys/mvpn-mesh/`, making a key the host lacks. Build after it.
+- `mvpn-mesh-spread.fn.sh <mesh>` brings every member the list of the last build and applies it there.
+- `mvpn-mesh-status.fn.sh <mesh>` says which member holds that list.
+
+A deploy applies the lists by itself. A node restarts tinc of the one mesh whose files changed, and says so.
+
 ## What is here
 
-- `host/install/` — the switches fragment, then one fragment a protocol family.
+- `host/install/` — the switches fragment, one fragment a protocol family, then the mesh fragment.
+- `builders/image-prepare/`, `sh-lib/` — the reader of the mesh rows, which builds the lists.
+- `data/os-commands/mvpn-mesh`, `data/sudoers.d/` — makes a host a member from its list; `mdci` may run it as root.
+- `data/os-commands/mvpn-mesh-key` — the host half of the mesh key command.
 - `data/mvpn-swanctl/` — the strongSwan templates the IKE fragment fills.
 - `data/ipfw.d/` — one firewall rule file a protocol. The FreeBSD floor places them on every host, and each adds its rules only where its protocol is installed.
 - `data/os-commands/mvpn-keys`, `sh-scripts/mvpn-keys.fn.sh` — the two halves of the key command.

@@ -1,0 +1,3 @@
+# the rig brings a new mesh list to a member as mdci, and this is all it runs there as root
+Defaults:mdci secure_path="/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin"
+mdci ALL=(root) NOPASSWD: /usr/local/sbin/mvpn-mesh apply *

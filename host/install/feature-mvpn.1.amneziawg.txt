@@ -16,7 +16,7 @@ amneziawgKey="${MVPN_AMNEZIAWG_PKEY:-}"
 [ -n "$amneziawgKey" ] || amneziawgKey="$( awg genkey )"
 [ -n "$amneziawgKey" ] || { echo "ERROR: MVPN_AMNEZIAWG is yes and awg genkey gave no key" >&2 ; exit 1 ; }
 
-# the conf is written whole: the application puts its peers back when it starts. cat keeps the owner and mode of a conf that exists
+# the conf is written whole, over itself so it keeps owner and mode: the application puts its peers back when it starts
 [ -f /usr/local/etc/amnezia/awg0.conf ] || ( umask 077 && : > /usr/local/etc/amnezia/awg0.conf )
 printf '%s\n' \
 	'[Interface]' \

@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 #
-# Every protocol is switched by the instance project: MVPN_<PROTOCOL> is yes or
-# no, and nothing is on or off by default. feature-mvpn.0.switches.txt runs
-# first and stops the install on a switch that is unset or holds another word.
-# The fragment is run the way the deploy runs it: as a quoted heredoc, evaluated
-# in a subshell of a script piped to bash.
+# feature-mvpn.0.switches.txt stops the install on a protocol switch that is unset
+# or neither yes nor no. It runs the way the deploy runs it: a quoted heredoc,
+# evaluated in a subshell of a script piped to bash.
 
+[ -z "${LC_ALL:-}" ] || { LANG="$LC_ALL" ; export LANG ; unset LC_ALL ; } ; LC_COLLATE=C ; export LC_COLLATE
 set -eu
 
 featureRoot="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -51,6 +50,9 @@ for switchName in MVPN_IKEV2 MVPN_IKEV1 MVPN_WIREGUARD MVPN_AMNEZIAWG MVPN_SSTP 
 	esac
 done
 
+
+mkdir -p "$checkRoot/files/mvpn-openvpn"
+check "MVPN_OPENVPN=yes passes where the deploy brings the OpenVPN server, the machine package" 'runSwitches MVPN_IKEV2=no MVPN_IKEV1=no MVPN_WIREGUARD=no MVPN_AMNEZIAWG=no MVPN_SSTP=no MVPN_OPENVPN=yes MDCI_FILES_PATH="$checkRoot/files"'
 
 check "the switches fragment is the first one the feature runs" '[ "$( sed -n "s/^.*image-install:exec-update-before:\([^ ]*\).*$/\1/p" "$featureRoot/project.inf" | sed -n 1p )" = host/install/feature-mvpn.0.switches.txt ]'
 check "the feature gives no switch a value" '[ -f "$featureRoot/project.inf" ] && ! grep -q -E "context-variable:MVPN_(IKEV2|IKEV1|WIREGUARD|AMNEZIAWG|SSTP|OPENVPN):" "$featureRoot/project.inf"'

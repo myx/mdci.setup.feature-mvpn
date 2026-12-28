@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
 #
-# The WireGuard and AmneziaWG fragments work only on yes, stop loudly on a
-# missing input, and write the same interface files the server always had.
-# A server key comes from the instance project where it holds one, else from
-# the conf the host holds, else it is made on the host.
-# Each fragment runs the way the deploy runs it, with /usr/local/etc moved into
-# the check folder and the host commands replaced by stubs that log their call.
-# The stub folder stands before the PATH of the caller: a command of a
-# fragment that no stub names runs as the host has it.
+# The WireGuard and AmneziaWG fragments and rule files, run the way the deploy
+# runs them, with /usr/local/etc moved into the check folder and commands stubbed.
+# The stub folder stands before the PATH of the caller: a command that no stub
+# names runs as the host has it.
 
+[ -z "${LC_ALL:-}" ] || { LANG="$LC_ALL" ; export LANG ; unset LC_ALL ; } ; LC_COLLATE=C ; export LC_COLLATE
 set -eu
 
 featureRoot="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -64,7 +61,7 @@ check "and installs and writes nothing" '[ ! -s "$checkRoot/calls.log" ] && [ -z
 check "with no settings file the WireGuard rule file adds no rule" 'runRules wireguard && [ ! -s "$checkRoot/rules.out" ]'
 
 check "WireGuard on a new host with its key installs" 'runFragment wireguard $wireguardWords MVPN_WIREGUARD_PKEY=wg-key'
-check "wg0.conf is the interface file the server always had" '[ "$( cat "$checkRoot/etc/wireguard/wg0.conf" )" = "[Interface]
+check "wg0.conf is the interface file the server always had" '[ "$( < "$checkRoot/etc/wireguard/wg0.conf" )" = "[Interface]
 Address = 10.1.255.254/16, fd00:1::/80
 PrivateKey = wg-key
 ListenPort = 40127
@@ -72,13 +69,13 @@ Table = off" ]'
 check "the new conf and its folder are closed to others" '[ "$( ls -ld "$checkRoot/etc/wireguard" "$checkRoot/etc/wireguard/wg0.conf" | cut -c1-10 | tr "\n" " " )" = "drwx------ -rw------- " ]'
 check "a key the instance project holds is used, and none is made" '! grep -q "^wg genkey" "$checkRoot/calls.log"'
 check "the packages, the interface and the service are set" 'grep -q -x "pkg install -y wireguard-tools gnu-ipcalc" "$checkRoot/calls.log" && grep -q -x "sysrc wireguard_interfaces=wg0" "$checkRoot/calls.log" && grep -q -x "service wireguard enable" "$checkRoot/calls.log"'
-check "the WireGuard rule file opens the port and the IPv6 pool" 'runRules wireguard && [ "$( cat "$checkRoot/rules.out" )" = "ipfw add 311 allow ip6 from any to fd00:1::/80
+check "the WireGuard rule file opens the port and the IPv6 pool" 'runRules wireguard && [ "$( < "$checkRoot/rules.out" )" = "ipfw add 311 allow ip6 from any to fd00:1::/80
 ipfw add 506 allow udp from any to me 40127 keep-state" ]'
 
 printf '%s\n' '[Interface]' 'PrivateKey = kept-key' 'ListenPort = 40127' 'Address = 10.9.9.9/16, fd00:9::/80' 'Table = off' '' '#account-one' '[Peer]' 'PublicKey = peer-key' 'AllowedIPs = 10.1.0.2/32' > "$checkRoot/etc/wireguard/wg0.conf"
 chmod 660 "$checkRoot/etc/wireguard/wg0.conf"
 check "WireGuard on a host that holds a conf needs no key" 'runFragment wireguard $wireguardWords'
-check "the key and the peers are kept, and the address line is renewed" '[ "$( cat "$checkRoot/etc/wireguard/wg0.conf" )" = "[Interface]
+check "the key and the peers are kept, and the address line is renewed" '[ "$( < "$checkRoot/etc/wireguard/wg0.conf" )" = "[Interface]
 Address = 10.1.255.254/16, fd00:1::/80
 PrivateKey = kept-key
 ListenPort = 40127
@@ -102,7 +99,7 @@ done
 check "AmneziaWG set to no ends well and installs nothing" 'runFragment amneziawg MVPN_AMNEZIAWG=no && [ ! -s "$checkRoot/calls.log" ] && [ ! -e "$checkRoot/etc/amnezia" ]'
 check "with no settings file the AmneziaWG rule file adds no rule" 'runRules amneziawg && [ ! -s "$checkRoot/rules.out" ]'
 check "AmneziaWG with its inputs installs" 'runFragment amneziawg $amneziawgWords'
-check "awg0.conf is the interface file the server always had" '[ "$( cat "$checkRoot/etc/amnezia/awg0.conf" )" = "[Interface]
+check "awg0.conf is the interface file the server always had" '[ "$( < "$checkRoot/etc/amnezia/awg0.conf" )" = "[Interface]
 PrivateKey = awg-key
 ListenPort = 40128
 Address = 10.2.255.254/16, fd00:2::/80
@@ -119,7 +116,7 @@ H4 = 44" ]'
 check "the new conf and its folder are closed to others" '[ "$( ls -ld "$checkRoot/etc/amnezia" "$checkRoot/etc/amnezia/awg0.conf" | cut -c1-10 | tr "\n" " " )" = "drwx------ -rw------- " ]'
 check "a key the instance project holds is used, and none is made" '! grep -q "^awg genkey" "$checkRoot/calls.log"'
 check "the packages, the service and the interface are set" 'grep -q -x "pkg install -y amnezia-kmod amnezia-tools gnu-ipcalc" "$checkRoot/calls.log" && grep -q -x "service amnezia enable" "$checkRoot/calls.log" && grep -q -x "sysrc amnezia_interfaces=awg0" "$checkRoot/calls.log"'
-check "the AmneziaWG rule file opens the port, the IPv6 pool and counts the pool" 'runRules amneziawg && [ "$( cat "$checkRoot/rules.out" )" = "ipfw add 312 allow ip6 from any to fd00:2::/80
+check "the AmneziaWG rule file opens the port, the IPv6 pool and counts the pool" 'runRules amneziawg && [ "$( < "$checkRoot/rules.out" )" = "ipfw add 312 allow ip6 from any to fd00:2::/80
 ipfw add 348 count ip from 10.2.0.0/16 to any out // swan-awg-total-traffic
 ipfw add 507 allow udp from any to me 40128 keep-state" ]'
 chmod 660 "$checkRoot/etc/amnezia/awg0.conf"

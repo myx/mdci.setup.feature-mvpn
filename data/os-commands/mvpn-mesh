@@ -1,0 +1,264 @@
+#!/bin/sh
+# mvpn-mesh apply <mesh>: takes the mesh list the rig built on stdin and makes this host what the list
+# says it is, a node of the tinc mesh or a WireGuard client of one node. A second run changes nothing.
+# Run as root. It touches the files, the network and the interface of this mesh alone.
+
+[ -z "${LC_ALL:-}" ] || { LANG="$LC_ALL" ; export LANG ; unset LC_ALL ; } ; LC_COLLATE=C ; export LC_COLLATE
+set -e
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
+export PATH
+
+[ "$#" = 2 ] && [ "$1" = apply ] || { echo "syntax: mvpn-mesh apply <mesh> < <list>" >&2 ; exit 1 ; }
+meshName="$2"
+case "$meshName" in
+	(*[!a-z0-9-]*|[!a-z]*|'') echo "ERROR: mvpn-mesh: no mesh name: $meshName" >&2 ; exit 1 ;;
+esac
+
+meshList="$( cat )"
+meshHost="$( hostname )"
+meshRows="$( printf '%s\n' "$meshList" | jq -r -f "${0%/*}/mvpn-mesh-rows.jq" )" || { echo "ERROR: mvpn-mesh: the input is no mesh list" >&2 ; exit 1 ; }
+# every value goes into a file the host runs or reads: one refused character refuses the list
+! printf '%s\n' "$meshRows" | grep -q -v -E '^(mesh|node|client)( [A-Za-z0-9._:/+=-]+)+$' || { echo "ERROR: mvpn-mesh: the list holds a value that is not readable" >&2 ; exit 1 ; }
+case "$meshRows" in
+	("mesh $meshName "*) ;;
+	(*) echo "ERROR: mvpn-mesh: the list is not of the mesh $meshName" >&2 ; exit 1 ;;
+esac
+read -r rowKind rowName meshNet4 meshNet6 meshPort meshMtu <<EOF
+$meshRows
+EOF
+for meshNumber in "$meshPort" "$meshMtu" ; do
+	case "$meshNumber" in
+		(*[!0-9]*|'') echo "ERROR: mvpn-mesh: the port and the mtu of the list are no numbers" >&2 ; exit 1 ;;
+	esac
+done
+# stands from a change of the files until what reads them has taken it
+meshStamp="/usr/local/etc/mvpn/restart-$meshName"
+meshRole="$( printf '%s\n' "$meshRows" | awk -v hostName="$meshHost" '$1 != "mesh" && $2 == hostName { print $1 ; }' )"
+[ "$meshRole" = node ] || [ "$meshRole" = client ] || { echo "ERROR: mvpn-mesh: $meshHost is no member of the mesh $meshName" >&2 ; exit 1 ; }
+
+# the clients of this node, as WireGuard peers and as routes
+meshPeers="$( printf '%s\n' "$meshRows" | awk -v hostName="$meshHost" '$1 == "client" && $5 == hostName { print "[Peer]" ; print "PublicKey = " $6 ; print "AllowedIPs = " $3 "/32, " $4 "/128" ; }' )"
+[ -z "$meshPeers" ] || [ -f /usr/local/etc/wireguard/wg0.conf ] || { echo "ERROR: mvpn-mesh: clients connect to this node and it has no /usr/local/etc/wireguard/wg0.conf" >&2 ; exit 1 ; }
+
+if [ "$meshRole" = client ] ; then
+
+	read -r rowKind rowName selfIp selfIp6 viaName rowRest <<EOF
+$( printf '%s\n' "$meshRows" | awk -v hostName="$meshHost" '$1 == "client" && $2 == hostName' )
+EOF
+	read -r viaKey viaPort <<EOF
+$( printf '%s\n' "$meshRows" | awk -v hostName="$viaName" '$1 == "node" && $2 == hostName { print $8, $9 ; }' )
+EOF
+	case "$viaPort" in
+		(*[!0-9]*|'') echo "ERROR: mvpn-mesh: the list gives no WireGuard key and port of $viaName" >&2 ; exit 1 ;;
+	esac
+	meshRoutes="$meshNet4, $meshNet6"
+	while read -r rowKind rowName rowIp rowIp6 rowSub rowSub6 rowRest ; do
+		[ "$rowKind" = node ] || continue
+		[ "$rowSub" = - ] || meshRoutes="$meshRoutes, $rowSub"
+		[ "$rowSub6" = - ] || meshRoutes="$meshRoutes, $rowSub6"
+	done <<EOF
+$meshRows
+EOF
+
+	clientConf="/usr/local/etc/wireguard/$meshName.conf"
+	[ ! -f "$clientConf" ] || grep -q -x "# mvpn-mesh $meshName" "$clientConf" || { echo "ERROR: mvpn-mesh: $clientConf is not of this mesh, and is left as it is" >&2 ; exit 1 ; }
+
+	command -v wg > /dev/null 2>&1 || pkg install -y wireguard-tools < /dev/null
+	[ -d /usr/local/etc/wireguard ] || ( umask 077 && mkdir -p /usr/local/etc/wireguard )
+	mkdir -p /usr/local/etc/mvpn
+	# the key of the host: the key command of the rig makes it, or this does
+	if [ ! -s "/usr/local/etc/wireguard/$meshName.key" ] ; then
+		( umask 077 && wg genkey > "/usr/local/etc/wireguard/$meshName.key.new" )
+		mv -f "/usr/local/etc/wireguard/$meshName.key.new" "/usr/local/etc/wireguard/$meshName.key"
+	fi
+
+	IFS= read -r meshKey < "/usr/local/etc/wireguard/$meshName.key" || [ -n "$meshKey" ]
+	(
+		umask 077
+		printf '%s\n' "# mvpn-mesh $meshName" '[Interface]' "PrivateKey = $meshKey" "Address = $selfIp/32, $selfIp6/128" "MTU = $meshMtu" '' \
+			'[Peer]' "PublicKey = $viaKey" "Endpoint = $viaName:$viaPort" "AllowedIPs = $meshRoutes" 'PersistentKeepalive = 25' > "$clientConf.new"
+	)
+	cmp -s "$clientConf.new" "$clientConf" || : > "$meshStamp"
+	mv -f "$clientConf.new" "$clientConf"
+
+	wireList="$( sysrc -n wireguard_interfaces 2> /dev/null || : )"
+	case " $wireList " in
+		(*" $meshName "*) ;;
+		(*) sysrc wireguard_interfaces="${wireList:+$wireList }$meshName" ;;
+	esac
+	service wireguard enable
+
+	rm -f "/usr/local/etc/monitrc-mvpn-mesh-$meshName.conf.new"
+	( umask 277 && printf '%s\n' "check network mvpn-mesh-$meshName with interface $meshName" "  start program = \"/usr/local/bin/wg-quick up $meshName\"" "  stop program = \"/usr/local/bin/wg-quick down $meshName\"" '  if link down then restart' > "/usr/local/etc/monitrc-mvpn-mesh-$meshName.conf.new" )
+	mv -f "/usr/local/etc/monitrc-mvpn-mesh-$meshName.conf.new" "/usr/local/etc/monitrc-mvpn-mesh-$meshName.conf"
+
+	if [ -f "$meshStamp" ] || ! wg show "$meshName" > /dev/null 2>&1 ; then
+		wg-quick down "$meshName" > /dev/null 2>&1 || :
+		wg-quick up "$meshName"
+		echo "mvpn-mesh: the interface $meshName restarted" >&2
+		! command -v monit > /dev/null 2>&1 || monit reload
+		rm -f "$meshStamp"
+	fi
+
+else
+
+	tincDir="/usr/local/etc/tinc/$meshName"
+	if [ -s "$tincDir/tinc.conf" ] || [ -e "$tincDir/tinc-up" ] || [ -e "$tincDir/tinc-down" ] || [ -n "$( ls -A "$tincDir/hosts" 2> /dev/null || : )" ] ; then
+		grep -q -x "# mvpn-mesh $meshName" "$tincDir/tinc.conf" 2> /dev/null || { echo "ERROR: mvpn-mesh: $tincDir is not of this mesh, and is left as it is" >&2 ; exit 1 ; }
+	fi
+	[ ! -f /usr/local/etc/wireguard/wg0.conf ] || awk -v blockMark="# mvpn-mesh $meshName" -f "${0%/*}/mvpn-mesh-block.awk" /usr/local/etc/wireguard/wg0.conf > /dev/null || { echo "ERROR: mvpn-mesh: the block of $meshName in wg0.conf has no end line, and is left as it is" >&2 ; exit 1 ; }
+
+	command -v tincd > /dev/null 2>&1 || pkg install -y tinc < /dev/null
+	kldload -n if_tap
+
+	mkdir -p /usr/local/etc/mvpn "$tincDir/hosts"
+	[ -f "$tincDir/tinc.conf" ] || touch "$tincDir/tinc.conf"
+	# a key that was cut off while written is made again, and kept beside
+	if ! openssl rsa -in "$tincDir/rsa_key.priv" -check -noout < /dev/null > /dev/null 2>&1 ; then
+		[ ! -f "$tincDir/rsa_key.priv" ] || mv -f "$tincDir/rsa_key.priv" "$tincDir/rsa_key.priv.broken"
+		echo "" | tincd -n "$meshName" -K
+	fi
+
+	# the files are made aside and moved in whole. The list is the whole set of members.
+	stageDir="$tincDir/stage"
+	rm -rf "$stageDir" "$tincDir/hosts.old"
+	mkdir -p "$stageDir/hosts"
+	printf '%s\n' "# mvpn-mesh $meshName" "Name = $( printf '%s' "$meshHost" | tr '.-' '__' )" 'Mode = switch' "Port = $meshPort" 'ProcessPriority = high' 'Device = /dev/tap' "GraphDumpFile = /root/$meshName.graph" 'PingInterval = 5' 'PingTimeout = 2' > "$stageDir/tinc.conf"
+	printf '%s\n' '#!/bin/sh' "logger -i -t \"tinc.$meshName\" \"tinc-up, name=\$NAME, iface=\$INTERFACE\"" > "$stageDir/tinc-up"
+	printf '%s\n' '#!/bin/sh' "logger -i -t \"tinc.$meshName\" \"tinc-down, name=\$NAME, iface=\$INTERFACE\"" 'ifconfig $INTERFACE destroy &' > "$stageDir/tinc-down"
+
+	while read -r rowKind rowName rowIp rowIp6 rowSub rowSub6 rowKey rowWgKey rowWgPort rowTinc ; do
+		case "$rowKind" in
+			(node)
+				hostFile="$stageDir/hosts/$rowTinc"
+				printf '%s\n' "Address = $rowName" "Port = $meshPort" "Subnet = $rowIp" > "$hostFile"
+				[ "$rowSub" = - ] || echo "Subnet = $rowSub" >> "$hostFile"
+				printf '%s\n' 'Compression = 0' '' >> "$hostFile"
+				printf '%s\n' "$rowKey" | base64 -d | openssl rsa -pubin -pubout >> "$hostFile"
+				if [ "$rowName" = "$meshHost" ] ; then
+					printf '%s\n' "ifconfig \$INTERFACE $rowIp/${meshNet4##*/} mtu $meshMtu" "ifconfig \$INTERFACE inet6 $rowIp6/${meshNet6##*/}" 'ifconfig $INTERFACE up' >> "$stageDir/tinc-up"
+				else
+					echo "ConnectTo = $rowTinc" >> "$stageDir/tinc.conf"
+				fi
+			;;
+		esac
+	done <<EOF
+$meshRows
+EOF
+	# routes follow the address lines, so they are added by a second pass
+	while read -r rowKind rowName rowIp rowIp6 rowSub rowSub6 rowRest ; do
+		case "$rowKind" in
+			(node)
+				[ "$rowName" = "$meshHost" ] || [ "$rowSub" = - ] || echo "route add $rowSub $rowIp" >> "$stageDir/tinc-up"
+			;;
+			(client)
+				# of a client row, rowSub is its node and rowRest the mesh address of that node
+				if [ "$rowSub" = "$meshHost" ] ; then
+					echo "route add $rowIp/32 -interface wg0" >> "$stageDir/tinc-up"
+					route -q add "$rowIp/32" -interface wg0 > /dev/null 2>&1 || :
+				else
+					echo "route add $rowIp/32 $rowRest" >> "$stageDir/tinc-up"
+				fi
+			;;
+		esac
+	done <<EOF
+$meshRows
+EOF
+	chmod 754 "$stageDir/tinc-up" "$stageDir/tinc-down"
+	if [ "$( cd "$tincDir" && cat tinc.conf tinc-up tinc-down hosts/* 2> /dev/null || : )" != "$( cd "$stageDir" && cat tinc.conf tinc-up tinc-down hosts/* )" ] ; then
+		: > "$meshStamp"
+		# tinc.conf goes first: it carries the mark that the folder is of this mesh
+		mv -f "$stageDir/tinc.conf" "$tincDir/tinc.conf"
+		mv "$tincDir/hosts" "$tincDir/hosts.old"
+		mv "$stageDir/hosts" "$tincDir/hosts"
+		mv -f "$stageDir/tinc-up" "$stageDir/tinc-down" "$tincDir/"
+	fi
+	rm -rf "$stageDir" "$tincDir/hosts.old"
+
+	# every other tinc network of the host stays in the list
+	tincList="$( sysrc -n tincd_cfg 2> /dev/null || : )"
+	case " $tincList " in
+		(*" $meshName "*) ;;
+		(*) sysrc tincd_cfg="${tincList:+$tincList }$meshName" ;;
+	esac
+	sysrc tincd_enable=YES gateway_enable=YES ipv6_gateway_enable=YES
+	sysctl net.inet.ip.forwarding=1 net.inet6.ip6.forwarding=1
+
+	# the rule file of the package reads the port; a running firewall takes it now
+	if ! grep -q -x -F "mvpnMeshPort=$meshPort" "/usr/local/etc/mvpn/mesh-$meshName.conf" 2> /dev/null ; then
+		if command -v ipfw > /dev/null 2>&1 && ipfw -q list > /dev/null 2>&1 ; then
+			ipfw -q add 508 allow tcp from any to me "$meshPort" keep-state
+			ipfw -q add 508 allow udp from any to me "$meshPort" keep-state
+		fi
+		echo "mvpnMeshPort=$meshPort" > "/usr/local/etc/mvpn/mesh-$meshName.conf.new"
+		mv -f "/usr/local/etc/mvpn/mesh-$meshName.conf.new" "/usr/local/etc/mvpn/mesh-$meshName.conf"
+	fi
+
+	rm -f "/usr/local/etc/monitrc-mvpn-mesh-$meshName.conf.new"
+	( umask 277 && printf '%s\n' "check process tincd-$meshName" "  with pidfile /var/run/tinc.$meshName.pid" "  start program = \"/usr/local/sbin/tincd -n $meshName\"" "  stop program = \"/usr/local/sbin/tincd -n $meshName -k\"" > "/usr/local/etc/monitrc-mvpn-mesh-$meshName.conf.new" )
+	mv -f "/usr/local/etc/monitrc-mvpn-mesh-$meshName.conf.new" "/usr/local/etc/monitrc-mvpn-mesh-$meshName.conf"
+
+	# routes are set by tinc-up, so a change takes a restart, of this network alone
+	if [ -f "$meshStamp" ] || [ ! -f "/var/run/tinc.$meshName.pid" ] ; then
+		: > "$meshStamp"
+		oldPid=
+		[ ! -f "/var/run/tinc.$meshName.pid" ] || read -r oldPid rowRest < "/var/run/tinc.$meshName.pid" || :
+		tincd -n "$meshName" -k > /dev/null 2>&1 || :
+		# -k only signals: the former daemon still holds the port and the tap device until it goes
+		waitLeft=50
+		while [ -n "$oldPid" ] && kill -0 "$oldPid" 2> /dev/null ; do
+			[ "$waitLeft" -gt 0 ] || { echo "ERROR: mvpn-mesh: tinc of the mesh $meshName did not stop" >&2 ; exit 1 ; }
+			waitLeft=$(( waitLeft - 1 ))
+			sleep 0.2
+		done
+		tincd -n "$meshName"
+		echo "mvpn-mesh: tinc of the mesh $meshName restarted" >&2
+		! command -v monit > /dev/null 2>&1 || monit reload
+		rm -f "$meshStamp"
+	fi
+
+	# the client peers stand in one marked block of wg0.conf, the other peers as they are
+	if [ -f /usr/local/etc/wireguard/wg0.conf ] ; then
+		# the lock the manager holds while it writes wg0.conf. It opens the file for writing as its own user
+		wireLock=/usr/local/etc/mvpn/wg0.lock
+		if [ -d /usr/local/etc/vpnmanager ] ; then
+			wireLock=/usr/local/etc/vpnmanager/vpnmanager.lock
+			# the machine gives this folder to root, so the service makes no link here: one that stands is refused
+			[ ! -h "$wireLock" ] || { echo "ERROR: mvpn-mesh: $wireLock is a link" >&2 ; exit 1 ; }
+			if [ ! -e "$wireLock" ] ; then
+				: >> "$wireLock"
+				chmod 660 "$wireLock"
+				chgrp mvpn "$wireLock" 2> /dev/null || :
+			fi
+		fi
+		lockf -k -t 60 "$wireLock" sh "${0%/*}/mvpn-mesh-wg0" "$meshName" "$meshPeers"
+	fi
+
+fi
+
+# a host that runs a manager: it reads one list, and regenerates when it starts with a newer one
+if [ -d /usr/local/etc/vpnmanager ] ; then
+	heldMesh="$( jq -r '.mesh.name // ""' /usr/local/etc/vpnmanager/swan-cluster.conf 2> /dev/null || : )"
+	if [ -n "$heldMesh" ] && [ "$heldMesh" != "$meshName" ] ; then
+		echo "mvpn-mesh: the manager holds the list of the mesh $heldMesh, and keeps it" >&2
+	elif [ "$( cat /usr/local/etc/vpnmanager/swan-cluster.conf 2> /dev/null || : )" != "$meshList" ] ; then
+		rm -f /usr/local/etc/vpnmanager/swan-cluster.conf.new
+		[ ! -f /usr/local/etc/vpnmanager/swan-cluster.conf ] || cp -p /usr/local/etc/vpnmanager/swan-cluster.conf /usr/local/etc/vpnmanager/swan-cluster.conf.new
+		printf '%s\n' "$meshList" > /usr/local/etc/vpnmanager/swan-cluster.conf.new
+		mkdir -p /usr/local/etc/mvpn
+		: > "/usr/local/etc/mvpn/manager-$meshName"
+		mv -f /usr/local/etc/vpnmanager/swan-cluster.conf.new /usr/local/etc/vpnmanager/swan-cluster.conf
+	fi
+	if [ -f "/usr/local/etc/mvpn/manager-$meshName" ] ; then
+		if service vpnmanager status > /dev/null 2>&1 ; then
+			service vpnmanager restart
+		fi
+		rm -f "/usr/local/etc/mvpn/manager-$meshName"
+	fi
+fi
+
+# the list is installed last: status reads it, and calls a host current only after it was applied
+mkdir -p /usr/local/etc/mvpn/mesh
+printf '%s\n' "$meshList" > "/usr/local/etc/mvpn/mesh/$meshName.json.new"
+chmod 644 "/usr/local/etc/mvpn/mesh/$meshName.json.new"
+mv -f "/usr/local/etc/mvpn/mesh/$meshName.json.new" "/usr/local/etc/mvpn/mesh/$meshName.json"

@@ -4,6 +4,7 @@
 ## names the project.inf lines the project lacks. A key that differs from the file the project holds is refused, never written over it.
 ## Takes: <instance project path under source>
 
+[ -z "${LC_ALL:-}" ] || { LANG="$LC_ALL" ; export LANG ; unset LC_ALL ; } ; LC_COLLATE=C ; export LC_COLLATE
 set -e
 
 MvpnKeys(){

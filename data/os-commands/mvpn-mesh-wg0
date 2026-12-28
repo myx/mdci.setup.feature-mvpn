@@ -1,0 +1,26 @@
+#!/bin/sh
+# mvpn-mesh-wg0 <mesh> <peers> - writes the block of the mesh into wg0.conf and syncs wg0.
+# mvpn-mesh runs it under the lock the manager holds while it writes the same file.
+[ -z "${LC_ALL:-}" ] || { LANG="$LC_ALL" ; export LANG ; unset LC_ALL ; } ; LC_COLLATE=C ; export LC_COLLATE
+set -e
+wireText="$( awk -v blockMark="# mvpn-mesh $1" -f "${0%/*}/mvpn-mesh-block.awk" /usr/local/etc/wireguard/wg0.conf )"
+[ -z "$2" ] || wireText="$wireText
+# mvpn-mesh $1 begin
+$2
+# mvpn-mesh $1 end"
+if [ "$wireText" != "$( cat /usr/local/etc/wireguard/wg0.conf )" ] ; then
+	# the conf holds the private key: a copy keeps its owner and mode, and is moved over it whole
+	rm -f /usr/local/etc/wireguard/wg0.conf.new
+	cp -p /usr/local/etc/wireguard/wg0.conf /usr/local/etc/wireguard/wg0.conf.new
+	printf '%s\n' "$wireText" > /usr/local/etc/wireguard/wg0.conf.new
+	: > "/usr/local/etc/mvpn/sync-$1"
+	mv -f /usr/local/etc/wireguard/wg0.conf.new /usr/local/etc/wireguard/wg0.conf
+fi
+if [ -f "/usr/local/etc/mvpn/sync-$1" ] ; then
+	if wg show wg0 > /dev/null 2>&1 ; then
+		# a pipe would sync the empty output of a strip that failed, and drop every peer
+		wireStrip="$( wg-quick strip wg0 )"
+		printf '%s\n' "$wireStrip" | wg syncconf wg0 /dev/stdin
+	fi
+	rm -f "/usr/local/etc/mvpn/sync-$1"
+fi

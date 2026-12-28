@@ -2,6 +2,7 @@ Name: setup.feature-mvpn
 Requires: \
 	standard/setup.machine-freebsd \
 	standard/setup.feature-myx.common \
+	standard/setup.feature-monit \
 
 Provides: \
 	standard/setup.feature-mvpn \
@@ -10,6 +11,10 @@ Provides: \
 	image-install:exec-update-before:host/install/feature-mvpn.1.ike.txt \
 	image-install:exec-update-before:host/install/feature-mvpn.1.wireguard.txt \
 	image-install:exec-update-before:host/install/feature-mvpn.1.amneziawg.txt \
+	image-install:exec-update-after:host/install/feature-mvpn.2.mesh.txt \
+	\
+	image-install:context-variable:OS_PACKAGES:insert:jq \
+	image-install:context-variable:OS_PACKAGES:insert:tinc \
 	\
 	image-prepare:sync-source-files:.:data/mvpn-swanctl:mvpn-swanctl \
 	image-install:deploy-sync-files:mvpn-swanctl:/usr/local/mdci-files/mvpn-swanctl \

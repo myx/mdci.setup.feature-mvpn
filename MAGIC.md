@@ -13,7 +13,8 @@ Maintainer notes. Users read `README.md`. How the packages compose: `../MAGIC.md
 
 - `feature-mvpn.0.switches.txt` is the first fragment. It stops the install unless each of `MVPN_IKEV2`, `MVPN_IKEV1`, `MVPN_WIREGUARD`, `MVPN_AMNEZIAWG`, `MVPN_SSTP` and `MVPN_OPENVPN` is `yes` or `no`.
 - `project.inf` gives no switch a value, and a check holds that.
-- `MVPN_SSTP` or `MVPN_OPENVPN` set to `yes` stops the install: no server for either is in the package.
+- `MVPN_SSTP` set to `yes` stops the install: no server for it is in either package.
+- `MVPN_OPENVPN` set to `yes` passes only where the deploy brings `mvpn-openvpn`, the files of `setup.machine-mvpn`. A node therefore serves no OpenVPN.
 - A protocol set to `no` installs and writes nothing, and removes nothing a former deploy left.
 
 ## Settings files and rule files
@@ -41,7 +42,21 @@ Maintainer notes. Users read `README.md`. How the packages compose: `../MAGIC.md
 
 ## Scope
 
-- The protocol data plane only: the switches, strongSwan with the IKEv2 and IKEv1 connections and its RADIUS client settings, the WireGuard and AmneziaWG interfaces, and one firewall rule file a protocol.
+- The protocol data plane and the mesh: the switches, strongSwan with the IKEv2 and IKEv1 connections and its RADIUS client settings, the WireGuard and AmneziaWG interfaces, one firewall rule file a protocol, and the membership of a host in a mesh.
 - It holds no account store, no RADIUS server, no certificate owner and no application. `setup.machine-mvpn` adds those. A host that requires the feature alone must bring its own.
-- It restarts no service and does not put certificate names into `swanctl.conf`. The machine does both after it.
+- It restarts no service of a protocol and does not put certificate names into `swanctl.conf`. The machine does both after it. `mvpn-mesh apply` restarts what its mesh change needs.
 - It provides `standard/setup.feature-mvpn`.
+
+## Mesh
+
+- `builders/image-prepare/3881-mvpn-mesh-lists.sh` passes `sh-lib/MvpnMeshRead.awk` to the merged provides index read, and writes each row as it comes. It needs the index operation to return the `awk` status. One fault stops the build and writes no list.
+- A list covers one mesh and one group, and is the same bytes for every member of it. Its `tinc` object is the form the manager reads from `swan-cluster.conf`.
+- `mvpn-mesh apply <mesh>` takes the list on stdin, from the deploy fragment or from `mvpn-mesh-spread`. It refuses a list that does not name `hostname`, and a value outside the readable characters, since values go into scripts that root runs.
+- The list is installed last, so `mvpn-mesh-status` calls a host current only after it was applied. A `restart-`, `sync-` or `manager-` file under `/usr/local/etc/mvpn` marks work the next run must finish.
+- A tinc folder is owned by the mesh where `tinc.conf` holds `# mvpn-mesh <mesh>`. A folder with other content is refused, a network the former mesh hook wrote included.
+- It keeps every other tinc network, WireGuard interface and peer. In `wg0.conf` it owns the block between `# mvpn-mesh <mesh> begin` and `end`.
+- A client gets the interface `<mesh>`, routed to the mesh networks and node subnets alone.
+- Routes are set by `tinc-up`, so a changed node restarts tinc of that mesh. No two-host test of adding a member ran.
+- Where `/usr/local/etc/vpnmanager` exists, the list is written to `swan-cluster.conf`. A manager holds the list of one mesh.
+- The mesh fragment is `exec-update-after`: a machine makes the manager folder in the first stage, after the fragments of the feature.
+- `tinc` and `jq` come by `OS_PACKAGES`. `setup.feature-tincd` is not required: its fragment fails where `TINCD_NETWORK_NAME` is unset.
