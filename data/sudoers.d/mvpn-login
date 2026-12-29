@@ -1,0 +1,2 @@
+# the rig makes a login and resets its password on a node as mdci, and this is all it runs there as root for that
+mdci ALL=(root) NOPASSWD: /usr/local/sbin/mvpn-login *

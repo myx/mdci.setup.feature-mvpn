@@ -32,12 +32,12 @@ runSwitches() {
 	} | env -i PATH="$PATH" "$@" bash > "$checkRoot/run.out" 2>&1
 }
 
-check "six switches, each yes or no, pass" 'runSwitches MVPN_IKEV2=yes MVPN_IKEV1=no MVPN_WIREGUARD=yes MVPN_AMNEZIAWG=no MVPN_SSTP=no MVPN_OPENVPN=no'
+check "five switches, each yes or no, pass" 'runSwitches MVPN_IKEV2=yes MVPN_WIREGUARD=yes MVPN_AMNEZIAWG=no MVPN_SSTP=no MVPN_OPENVPN=no'
 check "and print nothing" '[ ! -s "$checkRoot/run.out" ]'
 
-for switchName in MVPN_IKEV2 MVPN_IKEV1 MVPN_WIREGUARD MVPN_AMNEZIAWG MVPN_SSTP MVPN_OPENVPN ; do
+for switchName in MVPN_IKEV2 MVPN_WIREGUARD MVPN_AMNEZIAWG MVPN_SSTP MVPN_OPENVPN ; do
 	switchWords=""
-	for otherName in MVPN_IKEV2 MVPN_IKEV1 MVPN_WIREGUARD MVPN_AMNEZIAWG MVPN_SSTP MVPN_OPENVPN ; do
+	for otherName in MVPN_IKEV2 MVPN_WIREGUARD MVPN_AMNEZIAWG MVPN_SSTP MVPN_OPENVPN ; do
 		[ "$otherName" = "$switchName" ] || switchWords="$switchWords $otherName=no"
 	done
 	check "$switchName unset stops the install and is named" '! runSwitches $switchWords && grep -q "ERROR: $switchName must be yes or no" "$checkRoot/run.out"'
@@ -52,10 +52,10 @@ done
 
 
 mkdir -p "$checkRoot/files/mvpn-openvpn"
-check "MVPN_OPENVPN=yes passes where the deploy brings the OpenVPN server, the machine package" 'runSwitches MVPN_IKEV2=no MVPN_IKEV1=no MVPN_WIREGUARD=no MVPN_AMNEZIAWG=no MVPN_SSTP=no MVPN_OPENVPN=yes MDCI_FILES_PATH="$checkRoot/files"'
+check "MVPN_OPENVPN=yes passes where the deploy brings the OpenVPN server, the machine package" 'runSwitches MVPN_IKEV2=no MVPN_WIREGUARD=no MVPN_AMNEZIAWG=no MVPN_SSTP=no MVPN_OPENVPN=yes MDCI_FILES_PATH="$checkRoot/files"'
 
 check "the switches fragment is the first one the feature runs" '[ "$( sed -n "s/^.*image-install:exec-update-before:\([^ ]*\).*$/\1/p" "$featureRoot/project.inf" | sed -n 1p )" = host/install/feature-mvpn.0.switches.txt ]'
-check "the feature gives no switch a value" '[ -f "$featureRoot/project.inf" ] && ! grep -q -E "context-variable:MVPN_(IKEV2|IKEV1|WIREGUARD|AMNEZIAWG|SSTP|OPENVPN):" "$featureRoot/project.inf"'
+check "the feature gives no switch a value" '[ -f "$featureRoot/project.inf" ] && ! grep -q -E "context-variable:MVPN_(IKEV2|WIREGUARD|AMNEZIAWG|SSTP|OPENVPN):" "$featureRoot/project.inf"'
 
 echo "$failCount failed"
 [ "$failCount" = 0 ]

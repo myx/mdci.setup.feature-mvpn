@@ -1,0 +1,13 @@
+#!/bin/sh
+# mvpn-login <user> <device> [--exit <node>] [--password-stdin]: makes the VPN login, or resets its password,
+# by the manager of this host, and prints the password and the profiles. Run as root.
+
+[ -z "${LC_ALL:-}" ] || { LANG="$LC_ALL" ; export LANG ; unset LC_ALL ; } ; LC_COLLATE=C ; export LC_COLLATE
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
+export PATH
+
+[ "$#" -ge 2 ] || { echo "syntax: mvpn-login <user> <device> [--exit <node>] [--password-stdin]" >&2 ; exit 1 ; }
+[ -f /usr/local/vpnmanager/vpnmanager/cli/vpnmanager.py ] || { echo "ERROR: mvpn-login: this host holds no login store" >&2 ; exit 1 ; }
+
+# the store belongs to the service user: a file root wrote there would be closed to it
+exec sudo -u mvpn /usr/bin/env PATH="$PATH" /usr/local/vpnmanager_venv/bin/python3 /usr/local/vpnmanager/vpnmanager/cli/vpnmanager.py login "$@"

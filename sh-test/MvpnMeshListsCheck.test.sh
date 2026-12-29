@@ -55,7 +55,7 @@ fixAll(){
 	fixProject fx/mesh $meshRow:network4:10.255.0.0/24 $meshRow:network6:fc10:ffff::/64 $meshRow:port:656 $meshRow:mtu:1420
 	fixProject fx/package fx/package $contextSet:MVPN_WIREGUARD_PORT:define:40127
 	fixProject fx/node-a requires:fx/package $meshRow:member:a.fx.test $meshRow:role:node $meshRow:ip4:10.255.0.1 $meshRow:ip6:fc10:ffff::1 $meshRow:subnet4:10.1.0.0/16 $meshRow:subnet6:fd00:1::/64 \
-		$contextSet:MVPN_WIREGUARD:define:yes $contextSet:MVPN_IKEV2:define:no $contextSet:MVPN_IKEV1:define:yes $contextSet:MVPN_AMNEZIAWG:define:no $contextSet:MVPN_WIREGUARD_PORT:define:40999 \
+		$contextSet:MVPN_WIREGUARD:define:yes $contextSet:MVPN_IKEV2:define:yes $contextSet:MVPN_IKEV1:define:yes $contextSet:MVPN_AMNEZIAWG:define:no $contextSet:MVPN_WIREGUARD_PORT:define:40999 \
 		$contextSet:MVPN_POOL_IPV4_WIREGUARD:define:10.1.0.0/17 $contextSet:MVPN_POOL_IPV6_WIREGUARD:define:fd00:1::/80 $contextSet:MVPN_POOL_IPV4_IKE:define:10.1.128.0/17 $contextSet:MVPN_POOL_IPV6_IKE:define:fd00:1:0:0:1::/80
 	fixKey fx/node-a fx.pub TUlJQm5vZGVB
 	fixKey fx/node-a fx.wg.pub d2dBa2V5QWFhYQ=
@@ -105,7 +105,7 @@ runBuilder(){
 
 fixAll
 nodeKeys='"key":"TUlJQm5vZGVB","wgKey":"d2dBa2V5QWFhYQ=","wgPort":"40999"'
-expected='{"mesh":{"name":"fx","group":"default","network4":"10.255.0.0/24","network6":"fc10:ffff::/64","port":"656","mtu":"1420"},"tinc":{"a.fx.test":{"ip":"10.255.0.1","ip6":"fc10:ffff::1","subnet":"10.1.0.0/16","subnet6":"fd00:1::/64",'"$nodeKeys"',"protocols":["ikev1","wireguard"]},"b.fx.test":{"ip":"10.255.0.2","ip6":"fc10:ffff::2","subnet":"10.2.0.0/16","subnet6":"fd00:2::/64","key":"TUlJQm5vZGVC","wgKey":"","wgPort":"","protocols":[]},"out.other.test":{"ip":"10.255.0.3","ip6":"fc10:ffff::3","subnet":"10.3.0.0/16","subnet6":"fd00:3::/64","key":"TUlJQm91dHNpZGU=","wgKey":"","wgPort":"","protocols":[]}},"clients":{"c.fx.test":{"ip":"10.255.0.100","ip6":"fc10:ffff::100","via":"a.fx.test","key":"Y2xpZW50a2V5="}}}'
+expected='{"mesh":{"name":"fx","group":"default","network4":"10.255.0.0/24","network6":"fc10:ffff::/64","port":"656","mtu":"1420"},"tinc":{"a.fx.test":{"ip":"10.255.0.1","ip6":"fc10:ffff::1","subnet":"10.1.0.0/16","subnet6":"fd00:1::/64",'"$nodeKeys"',"protocols":["ikev2","wireguard"]},"b.fx.test":{"ip":"10.255.0.2","ip6":"fc10:ffff::2","subnet":"10.2.0.0/16","subnet6":"fd00:2::/64","key":"TUlJQm5vZGVC","wgKey":"","wgPort":"","protocols":[]},"out.other.test":{"ip":"10.255.0.3","ip6":"fc10:ffff::3","subnet":"10.3.0.0/16","subnet6":"fd00:3::/64","key":"TUlJQm91dHNpZGU=","wgKey":"","wgPort":"","protocols":[]}},"clients":{"c.fx.test":{"ip":"10.255.0.100","ip6":"fc10:ffff::100","via":"a.fx.test","key":"Y2xpZW50a2V5="}}}'
 
 check "the builder runs over a clean mesh" 'runBuilder'
 check "it reads one index, straight into awk" '[ "$( wc -l < "$checkRoot/index-reads" )" -eq 1 ] && grep -q "^--index-provides-merged awk " "$checkRoot/index-reads"'
@@ -116,6 +116,13 @@ check "every member of the group gets the same bytes, the client too" 'cmp -s "$
 check "a member of another group gets its own list" '[ "$( jq -r "[.mesh.group, (.tinc | keys[])] | join(\",\")" "$checkRoot/export/fx/lone/mvpn-mesh/fx.json" )" = "apart,lone.fx.test" ]'
 check "an external member, the mesh project and a project in no mesh get no list" '[ ! -e "$checkRoot/export/fx/outside" ] && [ ! -e "$checkRoot/export/fx/mesh" ] && [ ! -e "$checkRoot/export/fx/bystander" ]'
 check "a second run gives the same bytes" 'cp "$checkRoot/export/fx/node-a/mvpn-mesh/fx.json" "$checkRoot/first.json" && runBuilder && cmp -s "$checkRoot/first.json" "$checkRoot/export/fx/node-a/mvpn-mesh/fx.json"'
+listBytes() {
+	( cd "$checkRoot/export" && cksum fx/node-a/mvpn-mesh/fx.json fx/node-b/mvpn-mesh/fx.json fx/client/mvpn-mesh/fx.json fx/lone/mvpn-mesh/fx.json )
+}
+# a stale line in each list stays in the bytes of a run that does not write the list whole
+bytesFirst="$( listBytes || : )"
+for memberName in node-a node-b client lone ; do echo stale >> "$checkRoot/export/fx/$memberName/mvpn-mesh/fx.json" ; done
+check "a second run writes every list whole, the same bytes" 'runBuilder && [ "$( listBytes )" = "$bytesFirst" ]'
 
 # $1 the row name, $2 the text the fault must say, the rest: commands that break the fixture
 refuses(){
@@ -147,6 +154,22 @@ fixAll
 addRow fx/node-b $contextSet:MVPN_WIREGUARD:define:yes
 addRow fx/client $meshRow:via:a.fx.test
 check "with two WireGuard nodes the via row chooses one" 'runBuilder && [ "$( jq -r ".clients[\"c.fx.test\"].via" "$checkRoot/export/fx/client/mvpn-mesh/fx.json" )" = a.fx.test ]'
+
+# the server list of a portal, from the same fixtures
+runServerList(){
+	( export -f DistroSystemContext ; export checkRoot indexProgram ; MMDAPP="$checkRoot" bash "$featureRoot/sh-scripts/MvpnServerList.fn.sh" "$@" ) > "$checkRoot/servers.json" 2> "$checkRoot/builder.log"
+}
+
+fixAll
+addRow fx/node-a "$meshRow:name:ams $meshRow:country:United_Kingdom $meshRow:keyword:x:vpn-host:ams"
+addRow fx/outside "$meshRow:country:Germany"
+check "the server list holds each node that serves, and an external one that names its country" 'runServerList fx && [ "$( cat "$checkRoot/servers.json" )" = "{\"servers\":[{\"name\":\"ams\",\"host\":\"a.fx.test\",\"keyword\":\"x:vpn-host:ams\",\"country\":\"United Kingdom\"},{\"name\":\"out.other.test\",\"host\":\"out.other.test\",\"keyword\":\"\",\"country\":\"Germany\"}]}" ]'
+check "the server rows leave the mesh list of a member as it was" 'runBuilder && [ "$( cat "$checkRoot/export/fx/node-a/mvpn-mesh/fx.json" )" = "$expected" ]'
+check "the server list of a mesh no project declares is refused" '! runServerList nomesh && [ ! -s "$checkRoot/servers.json" ]'
+refuses "a server row of a client is refused" "fx/client: a client serves nobody, and has a country row" 'addRow fx/client "$meshRow:country:Germany"'
+fixAll
+breakRow fx/node-b ip4:10.255.0.2 ip4:10.255.0.1
+check "a fault of the mesh gives no server list" '! runServerList fx && grep -q "is held by" "$checkRoot/builder.log" && [ ! -s "$checkRoot/servers.json" ]'
 
 fixAll
 rm -rf "$checkRoot/source/fx/node-a" "$checkRoot/source/fx/node-b" "$checkRoot/source/fx/outside" "$checkRoot/source/fx/client" "$checkRoot/source/fx/lone" "$checkRoot/source/fx/mesh"

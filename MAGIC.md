@@ -11,7 +11,7 @@ Maintainer notes. Users read `README.md`. How the packages compose: `../MAGIC.md
 
 ## Switches
 
-- `feature-mvpn.0.switches.txt` is the first fragment. It stops the install unless each of `MVPN_IKEV2`, `MVPN_IKEV1`, `MVPN_WIREGUARD`, `MVPN_AMNEZIAWG`, `MVPN_SSTP` and `MVPN_OPENVPN` is `yes` or `no`.
+- `feature-mvpn.0.switches.txt` is the first fragment. It stops the install unless each of `MVPN_IKEV2`, `MVPN_WIREGUARD`, `MVPN_AMNEZIAWG`, `MVPN_SSTP` and `MVPN_OPENVPN` is `yes` or `no`.
 - `project.inf` gives no switch a value, and a check holds that.
 - `MVPN_SSTP` set to `yes` stops the install: no server for it is in either package.
 - `MVPN_OPENVPN` set to `yes` passes only where the deploy brings `mvpn-openvpn`, the files of `setup.machine-mvpn`. A node therefore serves no OpenVPN.
@@ -23,7 +23,9 @@ Maintainer notes. Users read `README.md`. How the packages compose: `../MAGIC.md
 - `data/ipfw.d/ipfw-mvpn-<protocol>.sh` reaches every host through the FreeBSD floor, which places `data/ipfw.d` of every project in `/usr/local/etc/ipfw.d`. A rule file adds its rules only where its settings file stands.
 - A rule file is sourced by a firewall script that sets `fwcmd`: the standard one of `myx.common` on a router, the own script of the machine on an mvpn server.
 - The rule numbers are the ones a swan server has: 310 to 312 the IPv6 pools, 348 the AmneziaWG counter, 504 to 507 the ports. The text after `//` in a rule is kept by ipfw, and the traffic reports find a counter by it.
+- Rule 230 of the IKE file jumps to 232, past the drops the standard script numbers 231. It takes only traffic of the IKE pool that arrives on `wan` and that IPsec decrypted (`ipsec`). It jumps instead of allowing, so later rules still apply. The machine script has no rule 231, so the jump passes over nothing there.
 - The NAT rows of a pool are not here. They belong to the firewall script of the host that does the NAT.
+- A fragment writes its settings file, `swanctl.conf`, `eap-radius.conf`, `wg0.conf` and `awg0.conf` to a temp file beside the target, then renames it over. An existing file keeps its owner, group and mode. `eap-radius.conf` is always 600.
 
 ## Server keys
 
@@ -35,14 +37,14 @@ Maintainer notes. Users read `README.md`. How the packages compose: `../MAGIC.md
 ## Against the package it came from
 
 - The source is `setup.machine-mvpn` of `mel/mdci-packages-mel`. The templates under `data/mvpn-swanctl/` were cut from its strongSwan fragment by line range.
-- With both IKE switches on, the assembled `swanctl.conf` is byte-identical to what that fragment writes for the same name and addresses.
+- The package serves IKEv2 only: it carries no IKEv1 connection and no XAuth section of that source.
 - Deploy inputs are named `MVPN_`, where they were `SWAN_`. The fallbacks to `hostname` and to `ifconfig wan` are gone: a missing input stops the install.
 - `eap-radius.conf` is closed to others, since it holds the RADIUS secret.
 - Nothing here ran on a host yet.
 
 ## Scope
 
-- The protocol data plane and the mesh: the switches, strongSwan with the IKEv2 and IKEv1 connections and its RADIUS client settings, the WireGuard and AmneziaWG interfaces, one firewall rule file a protocol, and the membership of a host in a mesh.
+- The protocol data plane and the mesh: the switches, strongSwan with the IKEv2 connections and its RADIUS client settings, the WireGuard and AmneziaWG interfaces, one firewall rule file a protocol, and the membership of a host in a mesh.
 - It holds no account store, no RADIUS server, no certificate owner and no application. `setup.machine-mvpn` adds those. A host that requires the feature alone must bring its own.
 - It restarts no service of a protocol and does not put certificate names into `swanctl.conf`. The machine does both after it. `mvpn-mesh apply` restarts what its mesh change needs.
 - It provides `standard/setup.feature-mvpn`.
@@ -60,3 +62,5 @@ Maintainer notes. Users read `README.md`. How the packages compose: `../MAGIC.md
 - Where `/usr/local/etc/vpnmanager` exists, the list is written to `swan-cluster.conf`. A manager holds the list of one mesh.
 - The mesh fragment is `exec-update-after`: a machine makes the manager folder in the first stage, after the fragments of the feature.
 - `tinc` and `jq` come by `OS_PACKAGES`. `setup.feature-tincd` is not required: its fragment fails where `TINCD_NETWORK_NAME` is unset.
+- `sh-lib/MvpnMeshRead.awk` with `-v serverMesh=<mesh>` prints the portal server list instead of the member lists, so `MvpnServerList.fn.sh` reads the rows under the same checks as the build.
+- `sh-lib/MvpnMeshRead.awk` with `-v loginMesh=` prints the nodes a login is for, for `MvpnLogin.fn.sh`.

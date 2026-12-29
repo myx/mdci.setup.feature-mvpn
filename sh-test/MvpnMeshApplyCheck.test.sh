@@ -145,6 +145,9 @@ printf '%s\n' '[Interface]' > "$checkRoot/etc/wireguard/wg0.conf"
 printf '%s\n' '{"tinc":{}}' > "$checkRoot/etc/vpnmanager/swan-cluster.conf"
 check "where a manager runs, it takes the list and is restarted to regenerate" 'runApply a.fx.test apply fx <<< "$listFull" && [ "$( < "$checkRoot/etc/vpnmanager/swan-cluster.conf" )" = "$listFull" ] && grep -q -x "service vpnmanager restart" "$checkRoot/calls.log"'
 check "and not restarted for the same list" 'runApply a.fx.test apply fx <<< "$listFull" && ! grep -q "vpnmanager restart" "$checkRoot/calls.log"'
+bytesFirst="$( cksum "$checkRoot/etc/vpnmanager/swan-cluster.conf" )"
+echo stale >> "$checkRoot/etc/vpnmanager/swan-cluster.conf"
+check "a later run writes a changed swan-cluster.conf whole, the same bytes" 'runApply a.fx.test apply fx <<< "$listFull" && [ "$( cksum "$checkRoot/etc/vpnmanager/swan-cluster.conf" )" = "$bytesFirst" ]'
 
 freshHost
 check "a client applies its list" 'runApply c.fx.test apply fx <<< "$listFull"'
@@ -163,6 +166,14 @@ check "its conf and key are closed to others" '[ "$( ls -l "$checkRoot/etc/wireg
 check "it comes up at boot beside the other interfaces and is watched" 'grep -q -x "wireguard_interfaces=wg9 fx" "$checkRoot/rc.conf" && grep -q -x "service wireguard enable" "$checkRoot/calls.log" && grep -q "check network mvpn-mesh-fx with interface fx" "$checkRoot/etc/monitrc-mvpn-mesh-fx.conf"'
 check "a client runs no tinc and forwards nothing" '[ ! -e "$checkRoot/etc/tinc" ] && ! grep -q -e gateway -e tincd_enable "$checkRoot/rc.conf" && ! grep -q "^tincd" "$checkRoot/calls.log" && [ ! -e "$checkRoot/etc/mvpn/mesh-fx.conf" ]'
 check "a second run keeps the key and leaves the interface up" 'runApply c.fx.test apply fx <<< "$listFull" && ! grep -q -e "^wg genkey" -e "^wg-quick" "$checkRoot/calls.log"'
+clientBytes() {
+	( cd "$checkRoot" && cksum etc/wireguard/fx.conf etc/wireguard/fx.key etc/mvpn/mesh/fx.json etc/monitrc-mvpn-mesh-fx.conf rc.conf )
+}
+# a stale line in each written file stays in the bytes of a run that does not write the file whole
+bytesFirst="$( clientBytes || : )"
+chmod u+w "$checkRoot/etc/monitrc-mvpn-mesh-fx.conf"
+for staleFile in wireguard/fx.conf mvpn/mesh/fx.json monitrc-mvpn-mesh-fx.conf ; do echo stale >> "$checkRoot/etc/$staleFile" ; done
+check "a later run of a client writes its files whole, the same bytes" 'runApply c.fx.test apply fx <<< "$listFull" && [ "$( clientBytes )" = "$bytesFirst" ]'
 printf '%s\n' '[Interface]' 'PrivateKey = someone' > "$checkRoot/etc/wireguard/fx.conf"
 check "an interface of that name that is not of the mesh is left alone" '! runApply c.fx.test apply fx <<< "$listFull" && grep -q "ERROR: mvpn-mesh: .*fx.conf is not of this mesh" "$checkRoot/run.out" && grep -q -x "PrivateKey = someone" "$checkRoot/etc/wireguard/fx.conf"'
 

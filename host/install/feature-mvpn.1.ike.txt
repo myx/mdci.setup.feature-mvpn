@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 
-[ "$MVPN_IKEV2" = yes ] || [ "$MVPN_IKEV1" = yes ] || exit 0
+[ "$MVPN_IKEV2" = yes ] || exit 0
 
 for inputName in MVPN_NAME MVPN_IPV4 MVPN_IPV6 MVPN_RADIUS_ADDRESS MVPN_RADIUS_SECRET MVPN_POOL_IPV4_IKE MVPN_POOL_IPV6_IKE ; do
-	[ -n "${!inputName:-}" ] || { echo "ERROR: MVPN_IKEV2 or MVPN_IKEV1 is yes and $inputName is not set in the instance project" >&2 ; exit 1 ; }
+	[ -n "${!inputName:-}" ] || { echo "ERROR: MVPN_IKEV2 is yes and $inputName is not set in the instance project" >&2 ; exit 1 ; }
 done
 
 # strongSwan is built from ports for its EAPRADIUS option: the host brings the ports tree
-[ -d /usr/ports/security/strongswan ] || { echo "ERROR: MVPN_IKEV2 or MVPN_IKEV1 is yes and the host has no ports tree at /usr/ports/security/strongswan" >&2 ; exit 1 ; }
+[ -d /usr/ports/security/strongswan ] || { echo "ERROR: MVPN_IKEV2 is yes and the host has no ports tree at /usr/ports/security/strongswan" >&2 ; exit 1 ; }
 
 pkg install -y curl pkgconf
 if [ "$( pkg query '%k' strongswan 2> /dev/null )" != 1 ] ; then
@@ -25,15 +25,14 @@ if [ "$( pkg query '%k' strongswan 2> /dev/null )" != 1 ] ; then
 fi
 service strongswan enable
 
-# swanctl.conf is written whole from the part of each protocol that is on. The certificate names are put in by the reload the certificate owner runs
-set -- "$MDCI_FILES_PATH/mvpn-swanctl/swanctl.head.conf"
-[ "$MVPN_IKEV2" != yes ] || set -- "$@" "$MDCI_FILES_PATH/mvpn-swanctl/swanctl.ikev2.conf"
-[ "$MVPN_IKEV1" != yes ] || set -- "$@" "$MDCI_FILES_PATH/mvpn-swanctl/swanctl.ikev1.conf"
+# swanctl.conf is written whole. The certificate names are put in by the reload the certificate owner runs
 (
 	confTemp="$( mktemp /usr/local/etc/swanctl/swanctl.conf.XXXXXX )"
 	trap 'rm -f -- "$confTemp"' EXIT
-	sed -e "s|@MVPN_NAME@|$MVPN_NAME|g" -e "s|@MVPN_IPV4@|$MVPN_IPV4|g" -e "s|@MVPN_IPV6@|$MVPN_IPV6|g" "$@" "$MDCI_FILES_PATH/mvpn-swanctl/swanctl.tail.conf" > "$confTemp"
-	cat "$confTemp" > /usr/local/etc/swanctl/swanctl.conf
+	chmod =rw "$confTemp"
+	[ ! -f /usr/local/etc/swanctl/swanctl.conf ] || cp -p /usr/local/etc/swanctl/swanctl.conf "$confTemp"
+	sed -e "s|@MVPN_NAME@|$MVPN_NAME|g" -e "s|@MVPN_IPV4@|$MVPN_IPV4|g" -e "s|@MVPN_IPV6@|$MVPN_IPV6|g" "$MDCI_FILES_PATH/mvpn-swanctl/swanctl.head.conf" "$MDCI_FILES_PATH/mvpn-swanctl/swanctl.ikev2.conf" "$MDCI_FILES_PATH/mvpn-swanctl/swanctl.tail.conf" > "$confTemp"
+	mv -f "$confTemp" /usr/local/etc/swanctl/swanctl.conf
 )
 
 # the RADIUS client settings hold a secret: the file is closed to others
@@ -41,12 +40,20 @@ set -- "$MDCI_FILES_PATH/mvpn-swanctl/swanctl.head.conf"
 	umask 077
 	confTemp="$( mktemp /usr/local/etc/strongswan.d/charon/eap-radius.conf.XXXXXX )"
 	trap 'rm -f -- "$confTemp"' EXIT
+	# the temp file takes the owner of the old file, and is closed again before it holds the new secret
+	[ ! -f /usr/local/etc/strongswan.d/charon/eap-radius.conf ] || cp -p /usr/local/etc/strongswan.d/charon/eap-radius.conf "$confTemp"
+	chmod 600 "$confTemp"
 	sed -e "s|@MVPN_RADIUS_ADDRESS@|$MVPN_RADIUS_ADDRESS|" -e "s|@MVPN_RADIUS_SECRET@|$( printf '%s\n' "$MVPN_RADIUS_SECRET" | sed 's/[\\&|]/\\&/g' )|" "$MDCI_FILES_PATH/mvpn-swanctl/eap-radius.conf" > "$confTemp"
-	[ -f /usr/local/etc/strongswan.d/charon/eap-radius.conf ] || : > /usr/local/etc/strongswan.d/charon/eap-radius.conf
-	chmod 600 /usr/local/etc/strongswan.d/charon/eap-radius.conf
-	cat "$confTemp" > /usr/local/etc/strongswan.d/charon/eap-radius.conf
+	mv -f "$confTemp" /usr/local/etc/strongswan.d/charon/eap-radius.conf
 )
 
 # what the firewall rule file and the machine read of this protocol
 mkdir -p /usr/local/etc/mvpn
-printf '%s\n' "mvpnIkePoolIpv4=$MVPN_POOL_IPV4_IKE" "mvpnIkePoolIpv6=$MVPN_POOL_IPV6_IKE" > /usr/local/etc/mvpn/ike.conf
+(
+	confTemp="$( mktemp /usr/local/etc/mvpn/ike.conf.XXXXXX )"
+	trap 'rm -f -- "$confTemp"' EXIT
+	chmod =rw "$confTemp"
+	[ ! -f /usr/local/etc/mvpn/ike.conf ] || cp -p /usr/local/etc/mvpn/ike.conf "$confTemp"
+	printf '%s\n' "mvpnIkePoolIpv4=$MVPN_POOL_IPV4_IKE" "mvpnIkePoolIpv6=$MVPN_POOL_IPV6_IKE" > "$confTemp"
+	mv -f "$confTemp" /usr/local/etc/mvpn/ike.conf
+)

@@ -13,24 +13,38 @@ wireguardAddress="$( ipcalc --no-decorate --maxaddr "$MVPN_POOL_IPV4_WIREGUARD" 
 
 [ -d /usr/local/etc/wireguard ] || ( umask 077 && mkdir -p /usr/local/etc/wireguard )
 if [ -f /usr/local/etc/wireguard/wg0.conf ] ; then
-	# the conf holds the server key and the peers: only its address line is renewed, and cat keeps its owner and mode
+	# the conf holds the server key and the peers: only its address line is renewed. The temp file takes its owner and mode first
 	(
 		confTemp="$( mktemp /usr/local/etc/wireguard/wg0.conf.XXXXXX )"
 		trap 'rm -f -- "$confTemp"' EXIT
+		cp -p /usr/local/etc/wireguard/wg0.conf "$confTemp"
 		awk -v addressLine="Address = $wireguardAddress" '/^Address[[:space:]]*=/ { next ; } { print ; } /^\[Interface\]/ { print addressLine ; }' /usr/local/etc/wireguard/wg0.conf > "$confTemp"
-		cat "$confTemp" > /usr/local/etc/wireguard/wg0.conf
+		mv -f "$confTemp" /usr/local/etc/wireguard/wg0.conf
 	)
 else
 	# a new host takes the key the instance project holds, else makes its own, which the key command of the package reports back
 	wireguardKey="${MVPN_WIREGUARD_PKEY:-}"
 	[ -n "$wireguardKey" ] || wireguardKey="$( wg genkey )"
 	[ -n "$wireguardKey" ] || { echo "ERROR: MVPN_WIREGUARD is yes and wg genkey gave no key" >&2 ; exit 1 ; }
-	( umask 077 && printf '%s\n' '[Interface]' "Address = $wireguardAddress" "PrivateKey = $wireguardKey" "ListenPort = $MVPN_WIREGUARD_PORT" 'Table = off' > /usr/local/etc/wireguard/wg0.conf )
+	# mktemp makes the file closed to others
+	(
+		confTemp="$( mktemp /usr/local/etc/wireguard/wg0.conf.XXXXXX )"
+		trap 'rm -f -- "$confTemp"' EXIT
+		printf '%s\n' '[Interface]' "Address = $wireguardAddress" "PrivateKey = $wireguardKey" "ListenPort = $MVPN_WIREGUARD_PORT" 'Table = off' > "$confTemp"
+		mv -f "$confTemp" /usr/local/etc/wireguard/wg0.conf
+	)
 fi
 
 # what the firewall rule file and the machine read of this protocol
 mkdir -p /usr/local/etc/mvpn
-printf '%s\n' "mvpnWireguardPort=$MVPN_WIREGUARD_PORT" "mvpnWireguardPoolIpv4=$MVPN_POOL_IPV4_WIREGUARD" "mvpnWireguardPoolIpv6=$MVPN_POOL_IPV6_WIREGUARD" > /usr/local/etc/mvpn/wireguard.conf
+(
+	confTemp="$( mktemp /usr/local/etc/mvpn/wireguard.conf.XXXXXX )"
+	trap 'rm -f -- "$confTemp"' EXIT
+	chmod =rw "$confTemp"
+	[ ! -f /usr/local/etc/mvpn/wireguard.conf ] || cp -p /usr/local/etc/mvpn/wireguard.conf "$confTemp"
+	printf '%s\n' "mvpnWireguardPort=$MVPN_WIREGUARD_PORT" "mvpnWireguardPoolIpv4=$MVPN_POOL_IPV4_WIREGUARD" "mvpnWireguardPoolIpv6=$MVPN_POOL_IPV6_WIREGUARD" > "$confTemp"
+	mv -f "$confTemp" /usr/local/etc/mvpn/wireguard.conf
+)
 
 sysrc wireguard_interfaces="wg0"
 service wireguard enable

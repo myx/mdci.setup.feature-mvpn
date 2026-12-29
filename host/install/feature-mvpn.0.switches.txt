@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # the instance project switches every protocol with yes or no: none has a default
-for switchName in MVPN_IKEV2 MVPN_IKEV1 MVPN_WIREGUARD MVPN_AMNEZIAWG MVPN_SSTP MVPN_OPENVPN ; do
+for switchName in MVPN_IKEV2 MVPN_WIREGUARD MVPN_AMNEZIAWG MVPN_SSTP MVPN_OPENVPN ; do
 	case "${!switchName:-}" in
 		(yes|no) ;;
 		(*) echo "ERROR: $switchName must be yes or no in the instance project, and holds: ${!switchName:-nothing}" >&2 ; exit 1 ;;

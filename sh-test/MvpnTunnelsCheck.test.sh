@@ -87,10 +87,17 @@ PublicKey = peer-key
 AllowedIPs = 10.1.0.2/32" ]'
 check "the mode of the conf is kept, and no scratch file is left" '[ "$( ls -l "$checkRoot/etc/wireguard/wg0.conf" | cut -c1-10 )" = "-rw-rw----" ] && [ "$( ls -A "$checkRoot/etc/wireguard" )" = wg0.conf ]'
 
+# the settings file takes a stale line: it stays in the bytes where a deploy does not write the file whole. wg0.conf holds the peers, and takes none
+bytesFirst="$( cksum "$checkRoot/etc/wireguard/wg0.conf" "$checkRoot/etc/mvpn/wireguard.conf" )"
+echo stale >> "$checkRoot/etc/mvpn/wireguard.conf"
+check "a second deploy of that conf leaves the same bytes, and writes the WireGuard settings file whole" 'runFragment wireguard $wireguardWords && [ "$( cksum "$checkRoot/etc/wireguard/wg0.conf" "$checkRoot/etc/mvpn/wireguard.conf" )" = "$bytesFirst" ]'
+
 rm -f "$checkRoot/etc/wireguard/wg0.conf"
 check "WireGuard on a new host with no key in the instance project installs" 'runFragment wireguard $wireguardWords'
 check "and makes its key on the host, after the tools are installed" '[ "$( sed -n 3p "$checkRoot/etc/wireguard/wg0.conf" )" = "PrivateKey = made-by-wg" ] && [ "$( grep -n -x -e "pkg install -y wireguard-tools gnu-ipcalc" -e "wg genkey" "$checkRoot/calls.log" | cut -d: -f2 | tr "\n" ";" )" = "pkg install -y wireguard-tools gnu-ipcalc;wg genkey;" ] && [ "$( ls -l "$checkRoot/etc/wireguard/wg0.conf" | cut -c1-10 )" = "-rw-------" ]'
+bytesFirst="$( cksum "$checkRoot/etc/wireguard/wg0.conf" "$checkRoot/etc/mvpn/wireguard.conf" )"
 check "a second deploy keeps the made key and makes no other" 'runFragment wireguard $wireguardWords && [ "$( sed -n "s/^PrivateKey = //p" "$checkRoot/etc/wireguard/wg0.conf" )" = made-by-wg ] && ! grep -q "^wg genkey" "$checkRoot/calls.log"'
+check "and leaves the bytes the new host got" '[ "$( cksum "$checkRoot/etc/wireguard/wg0.conf" "$checkRoot/etc/mvpn/wireguard.conf" )" = "$bytesFirst" ]'
 rm -f "$checkRoot/etc/wireguard/wg0.conf"
 for inputName in MVPN_WIREGUARD_PORT MVPN_POOL_IPV4_WIREGUARD MVPN_POOL_IPV6_WIREGUARD ; do
 	check "WireGuard without $inputName stops and names it" '! runFragment wireguard $( printf "%s\n" $wireguardWords | grep -v "^$inputName=" ) MVPN_WIREGUARD_PKEY=wg-key && grep -q "ERROR: MVPN_WIREGUARD is yes and $inputName is not set" "$checkRoot/run.out" && ! grep -q "^pkg " "$checkRoot/calls.log"'
@@ -119,14 +126,48 @@ check "the packages, the service and the interface are set" 'grep -q -x "pkg ins
 check "the AmneziaWG rule file opens the port, the IPv6 pool and counts the pool" 'runRules amneziawg && [ "$( < "$checkRoot/rules.out" )" = "ipfw add 312 allow ip6 from any to fd00:2::/80
 ipfw add 348 count ip from 10.2.0.0/16 to any out // swan-awg-total-traffic
 ipfw add 507 allow udp from any to me 40128 keep-state" ]'
+bytesFirst="$( cksum "$checkRoot/etc/amnezia/awg0.conf" "$checkRoot/etc/mvpn/amneziawg.conf" )"
+echo stale >> "$checkRoot/etc/amnezia/awg0.conf"
+echo stale >> "$checkRoot/etc/mvpn/amneziawg.conf"
+check "a second deploy writes awg0.conf and the AmneziaWG settings file whole, the same bytes" 'runFragment amneziawg $amneziawgWords && [ "$( cksum "$checkRoot/etc/amnezia/awg0.conf" "$checkRoot/etc/mvpn/amneziawg.conf" )" = "$bytesFirst" ]'
 chmod 660 "$checkRoot/etc/amnezia/awg0.conf"
 check "a second deploy keeps the mode of the conf" 'runFragment amneziawg $amneziawgWords && [ "$( ls -l "$checkRoot/etc/amnezia/awg0.conf" | cut -c1-10 )" = "-rw-rw----" ]'
 check "AmneziaWG with no key in the instance project keeps the key of the conf the host holds" 'runFragment amneziawg $( printf "%s\n" $amneziawgWords | grep -v "^MVPN_AMNEZIAWG_PKEY=" ) && [ "$( sed -n 2p "$checkRoot/etc/amnezia/awg0.conf" )" = "PrivateKey = awg-key" ] && ! grep -q "^awg genkey" "$checkRoot/calls.log"'
 rm -f "$checkRoot/etc/amnezia/awg0.conf"
 check "AmneziaWG on a new host with no key in the instance project makes its key on the host" 'runFragment amneziawg $( printf "%s\n" $amneziawgWords | grep -v "^MVPN_AMNEZIAWG_PKEY=" ) && [ "$( sed -n 2p "$checkRoot/etc/amnezia/awg0.conf" )" = "PrivateKey = made-by-awg" ] && [ "$( ls -l "$checkRoot/etc/amnezia/awg0.conf" | cut -c1-10 )" = "-rw-------" ]'
+bytesFirst="$( cksum "$checkRoot/etc/amnezia/awg0.conf" "$checkRoot/etc/mvpn/amneziawg.conf" )"
+check "and a second deploy of that host leaves the same bytes and makes no other key" 'runFragment amneziawg $( printf "%s\n" $amneziawgWords | grep -v "^MVPN_AMNEZIAWG_PKEY=" ) && [ "$( cksum "$checkRoot/etc/amnezia/awg0.conf" "$checkRoot/etc/mvpn/amneziawg.conf" )" = "$bytesFirst" ] && ! grep -q "^awg genkey" "$checkRoot/calls.log"'
 for inputName in $( printf '%s\n' $amneziawgWords | sed -e 's/=.*$//' -e '/^MVPN_AMNEZIAWG$/d' -e '/^MVPN_AMNEZIAWG_PKEY$/d' ) ; do
 	check "AmneziaWG without $inputName stops and names it" '! runFragment amneziawg $( printf "%s\n" $amneziawgWords | grep -v "^$inputName=" ) && grep -q "ERROR: MVPN_AMNEZIAWG is yes and $inputName is not set" "$checkRoot/run.out" && ! grep -q "^pkg " "$checkRoot/calls.log"'
 done
+
+# a second name of a file keeps the old bytes only where the new file is renamed over the first
+otherGroup="$( id -G | tr ' ' '\n' | grep -v -x "$( id -g )" | sed -n 1p )"
+for protocolName in wireguard amneziawg ; do
+	case "$protocolName" in
+		(wireguard) confPath="wireguard/wg0.conf" ; protocolWords="$wireguardWords" ;;
+		(amneziawg) confPath="amnezia/awg0.conf" ; protocolWords="$amneziawgWords" ;;
+	esac
+	printf '%s\n' '[Interface]' 'PrivateKey = kept-key' 'Address = 10.9.9.9/16' > "$checkRoot/etc/$confPath"
+	echo stale >> "$checkRoot/etc/mvpn/$protocolName.conf"
+	chmod 660 "$checkRoot/etc/$confPath"
+	chmod 640 "$checkRoot/etc/mvpn/$protocolName.conf"
+	chgrp "${otherGroup:-$( id -g )}" "$checkRoot/etc/$confPath"
+	groupBefore="$( ls -ln "$checkRoot/etc/$confPath" | awk '{ print $4 ; }' )"
+	rm -f "$checkRoot/conf.held" "$checkRoot/settings.held"
+	ln "$checkRoot/etc/$confPath" "$checkRoot/conf.held"
+	ln "$checkRoot/etc/mvpn/$protocolName.conf" "$checkRoot/settings.held"
+	check "$protocolName: the conf and the settings file are written beside and renamed over" 'runFragment $protocolName $protocolWords && grep -q -x "Address = 10.9.9.9/16" "$checkRoot/conf.held" && ! grep -q -x "Address = 10.9.9.9/16" "$checkRoot/etc/$confPath" && grep -q -x stale "$checkRoot/settings.held" && ! grep -q -x stale "$checkRoot/etc/mvpn/$protocolName.conf"'
+	check "$protocolName: the modes and the group are kept, and no scratch file is left" '[ "$( ls -l "$checkRoot/etc/$confPath" | cut -c1-10 ) $( ls -l "$checkRoot/etc/mvpn/$protocolName.conf" | cut -c1-10 )" = "-rw-rw---- -rw-r-----" ] && [ "$( ls -ln "$checkRoot/etc/$confPath" | awk "{ print \$4 ; }" )" = "$groupBefore" ] && [ "$( ls -A "$checkRoot/etc/${confPath%/*}" )" = "${confPath#*/}" ] && ! ls -A "$checkRoot/etc/mvpn" | grep -q -v "\.conf$"'
+	rm -f "$checkRoot/etc/mvpn/$protocolName.conf"
+	check "$protocolName: a new settings file takes the mode the umask of the deploy gives" '( umask 027 && runFragment $protocolName $protocolWords ) && [ "$( ls -l "$checkRoot/etc/mvpn/$protocolName.conf" | cut -c1-10 )" = "-rw-r-----" ]'
+done
+printf '%s\n' '#!/bin/sh' '[ -z "${CUT_MOVE:-}" ] || exit 1' 'exec /bin/mv "$@"' > "$checkRoot/bin/mv"
+chmod +x "$checkRoot/bin/mv"
+rm -f "$checkRoot/etc/wireguard/wg0.conf" "$checkRoot/etc/amnezia/awg0.conf"
+check "a WireGuard deploy cut off before the new conf is in place leaves no part of it" '! runFragment wireguard $wireguardWords CUT_MOVE=1 && [ -z "$( ls -A "$checkRoot/etc/wireguard" )" ]'
+check "an AmneziaWG deploy cut off the same way leaves no part of its conf" '! runFragment amneziawg $amneziawgWords CUT_MOVE=1 && [ -z "$( ls -A "$checkRoot/etc/amnezia" )" ]'
+rm -f "$checkRoot/bin/mv"
 
 for fragmentName in wireguard amneziawg ; do
 	check "the feature runs the $fragmentName fragment" 'grep -q -F "image-install:exec-update-before:host/install/feature-mvpn.1.$fragmentName.txt" "$featureRoot/project.inf"'

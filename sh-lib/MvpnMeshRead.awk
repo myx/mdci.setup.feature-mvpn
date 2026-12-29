@@ -4,6 +4,8 @@
 # Takes: -v sourceRoot= , and the merged provides index "<project> <declaring project> <value>",
 # where a row with both names equal is the project's own.
 # Gives: "<project> <mesh> <json>" rows. Writes nothing and exits 1 when anything is refused.
+# With -v serverMesh=<mesh> it gives the server list of a portal for that mesh instead, as one JSON line.
+# With -v loginMesh=<mesh> and -v loginExit=<host or nothing> it gives "<project> <host>" rows of the nodes a login is for.
 # Contract: MAGIC.md.
 
 function meshFault(faultText) {
@@ -58,6 +60,10 @@ function insideNet(innerText, netText,    innerPart, netPart, innerHex, netHex, 
 # 1 where the value can stand in the row of this name
 function rowReads(rowName, rowValue,    netPart) {
 	if (rowName == "member" || rowName == "external" || rowName == "via") return rowValue ~ /^[A-Za-z0-9][A-Za-z0-9.-]*$/
+	if (rowName == "name") return rowValue ~ /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+	if (rowName == "keyword") return rowValue ~ /^[A-Za-z0-9][A-Za-z0-9:._-]*$/
+	# an underscore stands for a space, which a Provides value cannot hold
+	if (rowName == "country") return rowValue ~ /^[A-Za-z][A-Za-z_-]*$/
 	if (rowName == "group") return rowValue ~ /^[A-Za-z0-9._-]+$/
 	if (rowName == "role") return rowValue == "client" || rowValue == "node"
 	if (rowName == "port" || rowName == "mtu") return rowValue ~ /^[1-9][0-9]*$/ && rowValue + 0 <= 65535
@@ -80,7 +86,7 @@ function keyText(projectName, fileName,    keyFile, keyLine) {
 BEGIN {
 	split("0000 0001 0010 0011 0100 0101 0110 0111 1000 1001 1010 1011 1100 1101 1110 1111", nibbleList, " ")
 	for (nibbleNo = 1 ; nibbleNo <= 16 ; nibbleNo++) hexBits[substr("0123456789abcdef", nibbleNo, 1)] = nibbleList[nibbleNo]
-	protoCount = split("IKEV2 IKEV1 WIREGUARD AMNEZIAWG SSTP OPENVPN", protoList, " ")
+	protoCount = split("IKEV2 WIREGUARD AMNEZIAWG SSTP OPENVPN", protoList, " ")
 	poolCount = split("IKE WIREGUARD AMNEZIAWG OPENVPN_UDP OPENVPN_TCP", poolList, " ")
 }
 
@@ -97,7 +103,7 @@ $1 == $2 && index($3, "mvpn-mesh:") == 1 {
 		else if ((meshName, rowName) in factText) meshFault("more than one " rowName " of the mesh " meshName ": " factOwner[meshName, rowName] " and " $1)
 		factText[meshName, rowName] = rowValue
 		factOwner[meshName, rowName] = $1
-	} else if (index(" member role group ip4 ip6 subnet4 subnet6 external via ", " " rowName " ")) {
+	} else if (index(" member role group ip4 ip6 subnet4 subnet6 external via name keyword country ", " " rowName " ")) {
 		memberKey = $1 " " meshName
 		if (!(memberKey in memberSeen)) { memberSeen[memberKey] = 1 ; memberList[++memberCount] = memberKey ; }
 		if (!rowReads(rowName, rowValue)) meshFault($1 ": " rowName " is not readable: " rowValue)
@@ -129,6 +135,7 @@ END {
 		groupName = (memberKey, "group") in memberRow ? memberRow[memberKey, "group"] : "default"
 		isExternal = (memberKey, "external") in memberRow
 		if (isExternal && memberRow[memberKey, "external"] != hostName) meshFault(projectName ": external and member name two hosts")
+		if (roleName == "client") for (nameNo = split("name keyword country", nameList, " ") ; nameNo ; nameNo--) if ((memberKey, nameList[nameNo]) in memberRow) meshFault(projectName ": a client serves nobody, and has a " nameList[nameNo] " row")
 		if ((meshName, hostName) in hostKey) meshFault("the member " hostName " of the mesh " meshName " is declared by " hostKey[meshName, hostName] " and " projectName)
 		hostKey[meshName, hostName] = projectName
 		memberGroup[memberKey] = groupName
@@ -224,6 +231,43 @@ END {
 		listText[listName] = "{\"mesh\":{\"name\":\"" meshName "\",\"group\":\"" groupName "\",\"network4\":\"" factText[meshName, "network4"] "\",\"network6\":\"" factText[meshName, "network6"] "\",\"port\":\"" factText[meshName, "port"] "\",\"mtu\":\"" factText[meshName, "mtu"] "\"},\"tinc\":{" tincText "},\"clients\":{" clientText "}}"
 	}
 	if (faultCount) exit 1
+	# a login is for the deployed nodes of one group that serve a protocol; the exit node, of that group, may be external
+	if (loginMesh != "") {
+		for (memberNo = 1 ; memberNo <= memberCount ; memberNo++) {
+			memberKey = memberList[memberNo]
+			split(memberKey, keyPart, " ")
+			if (keyPart[2] != loginMesh || memberRow[memberKey, "role"] != "node") continue
+			hostGroup[memberRow[memberKey, "member"]] = memberGroup[memberKey]
+			if (memberProto[memberKey] == "") continue
+			loginKey[++loginCount] = memberKey
+			if (!(memberGroup[memberKey] in groupServes)) { groupServes[memberGroup[memberKey]] = 1 ; servingGroups++ ; loginGroup = memberGroup[memberKey] ; }
+		}
+		if (loginExit != "") {
+			if (!(loginExit in hostGroup)) { meshFault("no node " loginExit " in the mesh " loginMesh) ; exit 1 ; }
+			loginGroup = hostGroup[loginExit]
+		} else if (servingGroups > 1) { meshFault("the serving nodes of the mesh " loginMesh " are in several groups: name an exit node") ; exit 1 ; }
+		for (loginNo = 1 ; loginNo <= loginCount ; loginNo++) {
+			split(loginKey[loginNo], keyPart, " ")
+			if (memberGroup[loginKey[loginNo]] == loginGroup) print keyPart[1] " " memberRow[loginKey[loginNo], "member"]
+		}
+		exit 0
+	}
+	# a server is a node with a protocol; an external one has no switch here, and its country row says it serves
+	if (serverMesh != "") {
+		if (!((serverMesh, "network4") in factText)) { print "⛔ ERROR: MvpnMeshRead: no project declares the mesh " serverMesh > "/dev/stderr" ; exit 1 ; }
+		for (memberNo = 1 ; memberNo <= memberCount ; memberNo++) {
+			memberKey = memberList[memberNo]
+			split(memberKey, keyPart, " ")
+			if (keyPart[2] != serverMesh || memberRow[memberKey, "role"] != "node") continue
+			if (memberProto[memberKey] == "" && !(((memberKey, "external") in memberRow) && ((memberKey, "country") in memberRow))) continue
+			hostName = memberRow[memberKey, "member"]
+			countryName = memberRow[memberKey, "country"]
+			gsub(/_/, " ", countryName)
+			serverText = serverText (serverText == "" ? "" : ",") "{\"name\":\"" ((memberKey, "name") in memberRow ? memberRow[memberKey, "name"] : hostName) "\",\"host\":\"" hostName "\",\"keyword\":\"" memberRow[memberKey, "keyword"] "\",\"country\":\"" countryName "\"}"
+		}
+		print "{\"servers\":[" serverText "]}"
+		exit 0
+	}
 	for (memberNo = 1 ; memberNo <= memberCount ; memberNo++) {
 		memberKey = memberList[memberNo]
 		if ((memberKey, "external") in memberRow) continue
