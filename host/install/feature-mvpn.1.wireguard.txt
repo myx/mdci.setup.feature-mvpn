@@ -5,6 +5,8 @@
 for inputName in MVPN_WIREGUARD_PORT MVPN_POOL_IPV4_WIREGUARD MVPN_POOL_IPV6_WIREGUARD ; do
 	[ -n "${!inputName:-}" ] || { echo "ERROR: MVPN_WIREGUARD is yes and $inputName is not set in the instance project" >&2 ; exit 1 ; }
 done
+# a login takes a /96 of an IPv6 pool, so a pool narrower than /95 holds none
+[[ $MVPN_POOL_IPV6_WIREGUARD =~ /([0-9]|[1-8][0-9]|9[0-5])$ ]] || { echo "ERROR: MVPN_POOL_IPV6_WIREGUARD is not an IPv6 pool of /95 or wider" >&2 ; exit 1 ; }
 
 pkg install -y wireguard-tools gnu-ipcalc
 
@@ -46,5 +48,12 @@ mkdir -p /usr/local/etc/mvpn
 	mv -f "$confTemp" /usr/local/etc/mvpn/wireguard.conf
 )
 
-sysrc wireguard_interfaces="wg0"
+# interfaces the host already runs stay in the list
+wireList="$( sysrc -n wireguard_interfaces 2> /dev/null || : )"
+case " $wireList " in
+	(*" wg0 "*) ;;
+	(*) sysrc wireguard_interfaces="${wireList:+$wireList }wg0" ;;
+esac
 service wireguard enable
+# a node starts it here: a machine does this in its own restart step
+[ -d "$MDCI_FILES_PATH/mvpn-machine" ] || service wireguard restart < /dev/null > /dev/null 2>&1

@@ -1,0 +1,36 @@
+#!/bin/sh
+# mvpn-cert <key file> <chain file>: puts a certificate this host holds where strongSwan reads it, writes the
+# certificate names into swanctl.conf and reloads a running strongSwan. Run as root, again after a renewal.
+
+[ -z "${LC_ALL:-}" ] || { LANG="$LC_ALL" ; export LANG ; unset LC_ALL ; } ; LC_COLLATE=C ; export LC_COLLATE
+set -e
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
+export PATH
+
+[ "$#" -eq 2 ] || { echo "syntax: mvpn-cert <key file> <chain file>" >&2 ; exit 1 ; }
+# the key is linked by the path given, which a relative one would leave dangling
+for certPath in "$1" "$2" ; do
+	case "$certPath" in (/*) ;; (*) echo "ERROR: mvpn-cert: not a full path: $certPath" >&2 ; exit 1 ;; esac
+done
+[ -f /usr/local/etc/swanctl/swanctl.conf ] || { echo "mvpn-cert: no swanctl.conf on this host, nothing to do" >&2 ; exit 0 ; }
+[ -s "$1" ] || { echo "ERROR: mvpn-cert: no key in $1" >&2 ; exit 1 ; }
+grep -q -s -e '^-----BEGIN CERTIFICATE-----' "$2" || { echo "ERROR: mvpn-cert: no certificate in $2" >&2 ; exit 1 ; }
+
+ln -sf "$1" /usr/local/etc/swanctl/private/privkey.pem
+
+# one file a certificate of the chain: strongSwan sends them all to the client
+rm -f /usr/local/etc/swanctl/x509/*
+awk -v filePrefix=/usr/local/etc/swanctl/x509/cert- -f "${0%/*}/mvpn-cert.awk" "$2"
+certNames="$( cd /usr/local/etc/swanctl/x509 && printf '%s,' cert-* )"
+
+(
+	confTemp="$( mktemp /usr/local/etc/swanctl/swanctl.conf.XXXXXX )"
+	trap 'rm -f -- "$confTemp"' EXIT
+	sed -E "s|^([[:space:]]*)certs[[:space:]]*=[[:space:]]*cert-.*|\1certs = ${certNames%,}|" /usr/local/etc/swanctl/swanctl.conf > "$confTemp"
+	cat "$confTemp" > /usr/local/etc/swanctl/swanctl.conf
+)
+
+if service strongswan status > /dev/null 2>&1 ; then
+	swanctl --flush-certs
+	service strongswan reload
+fi

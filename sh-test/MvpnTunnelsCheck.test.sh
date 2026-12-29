@@ -141,6 +141,36 @@ for inputName in $( printf '%s\n' $amneziawgWords | sed -e 's/=.*$//' -e '/^MVPN
 	check "AmneziaWG without $inputName stops and names it" '! runFragment amneziawg $( printf "%s\n" $amneziawgWords | grep -v "^$inputName=" ) && grep -q "ERROR: MVPN_AMNEZIAWG is yes and $inputName is not set" "$checkRoot/run.out" && ! grep -q "^pkg " "$checkRoot/calls.log"'
 done
 
+for protocolName in wireguard amneziawg ; do
+	case "$protocolName" in
+		(wireguard) poolName=MVPN_POOL_IPV6_WIREGUARD ; protocolWords="$wireguardWords" ;;
+		(amneziawg) poolName=MVPN_POOL_IPV6_AMNEZIAWG ; protocolWords="$amneziawgWords" ;;
+	esac
+	for badPool in fd00:3::/96 fd00:3::/128 fd00:3:: ; do
+		check "$protocolName: an IPv6 pool narrower than /95 is refused before anything is installed: $badPool" '! runFragment $protocolName $protocolWords $poolName=$badPool && grep -q -x "ERROR: $poolName is not an IPv6 pool of /95 or wider" "$checkRoot/run.out" && [ ! -s "$checkRoot/calls.log" ]'
+	done
+	check "$protocolName: an IPv6 pool of /95 is taken" 'runFragment $protocolName $protocolWords $poolName=fd00:3::/95'
+done
+
+# a host may run WireGuard interfaces of its own, which stay in the list
+printf '%s\n' '#!/bin/sh' "echo \"sysrc \$*\" >> \"$checkRoot/calls.log\"" '[ "$1" != -n ] || echo "$STUB_HELD"' > "$checkRoot/bin/sysrc"
+check "the interfaces the host already runs stay, and wg0 is added after them" 'runFragment wireguard $wireguardWords "STUB_HELD=wg9 tun-b" && grep -q -x "sysrc wireguard_interfaces=wg9 tun-b wg0" "$checkRoot/calls.log"'
+check "a list that already holds wg0 is not written again" 'runFragment wireguard $wireguardWords "STUB_HELD=wg9 wg0" && ! grep -q "^sysrc wireguard_interfaces=" "$checkRoot/calls.log"'
+
+check "the AmneziaWG interfaces the host already runs stay, and awg0 is added after them" 'runFragment amneziawg $amneziawgWords "STUB_HELD=awg9 tun-b" && grep -q -x "sysrc amnezia_interfaces=awg9 tun-b awg0" "$checkRoot/calls.log"'
+check "a list that already holds awg0 is not written again" 'runFragment amneziawg $amneziawgWords "STUB_HELD=awg9 awg0" && ! grep -q "^sysrc amnezia_interfaces=" "$checkRoot/calls.log"'
+
+# a node starts the tunnel it installed, and a machine, known by the files it brings, starts it in its own restart step
+mkdir -p "$checkRoot/files/mvpn-machine"
+for protocolName in wireguard amneziawg ; do
+	case "$protocolName" in
+		(wireguard) serviceName=wireguard ; protocolWords="$wireguardWords" ;;
+		(amneziawg) serviceName=amnezia ; protocolWords="$amneziawgWords" ;;
+	esac
+	check "$protocolName: a node starts its service, once, after everything else" 'runFragment $protocolName $protocolWords && [ "$( tail -1 "$checkRoot/calls.log" )" = "service $serviceName restart" ] && [ "$( grep -c -x "service $serviceName restart" "$checkRoot/calls.log" )" = 1 ]'
+	check "$protocolName: on a machine the fragment does not start it" 'runFragment $protocolName $protocolWords MDCI_FILES_PATH="$checkRoot/files" && ! grep -q -x "service $serviceName restart" "$checkRoot/calls.log"'
+done
+
 # a second name of a file keeps the old bytes only where the new file is renamed over the first
 otherGroup="$( id -G | tr ' ' '\n' | grep -v -x "$( id -g )" | sed -n 1p )"
 for protocolName in wireguard amneziawg ; do

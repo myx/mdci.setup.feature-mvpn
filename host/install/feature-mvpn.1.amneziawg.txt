@@ -5,6 +5,8 @@
 for inputName in MVPN_AMNEZIAWG_PORT MVPN_POOL_IPV4_AMNEZIAWG MVPN_POOL_IPV6_AMNEZIAWG MVPN_AMNEZIAWG_JC MVPN_AMNEZIAWG_JMIN MVPN_AMNEZIAWG_JMAX MVPN_AMNEZIAWG_S1 MVPN_AMNEZIAWG_S2 MVPN_AMNEZIAWG_H1 MVPN_AMNEZIAWG_H2 MVPN_AMNEZIAWG_H3 MVPN_AMNEZIAWG_H4 ; do
 	[ -n "${!inputName:-}" ] || { echo "ERROR: MVPN_AMNEZIAWG is yes and $inputName is not set in the instance project" >&2 ; exit 1 ; }
 done
+# a login takes a /96 of an IPv6 pool, so a pool narrower than /95 holds none
+[[ $MVPN_POOL_IPV6_AMNEZIAWG =~ /([0-9]|[1-8][0-9]|9[0-5])$ ]] || { echo "ERROR: MVPN_POOL_IPV6_AMNEZIAWG is not an IPv6 pool of /95 or wider" >&2 ; exit 1 ; }
 
 pkg install -y amnezia-kmod amnezia-tools gnu-ipcalc
 
@@ -53,4 +55,11 @@ mkdir -p /usr/local/etc/mvpn
 
 # the amnezia rc service loads the kernel module itself and brings awg0 up
 service amnezia enable
-sysrc amnezia_interfaces="awg0"
+# interfaces the host already runs stay in the list
+wireList="$( sysrc -n amnezia_interfaces 2> /dev/null || : )"
+case " $wireList " in
+	(*" awg0 "*) ;;
+	(*) sysrc amnezia_interfaces="${wireList:+$wireList }awg0" ;;
+esac
+# a node starts it here: a machine does this in its own restart step
+[ -d "$MDCI_FILES_PATH/mvpn-machine" ] || service amnezia restart < /dev/null > /dev/null 2>&1

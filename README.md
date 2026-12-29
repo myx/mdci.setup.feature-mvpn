@@ -20,13 +20,19 @@ image-install:context-variable:MVPN_OPENVPN:define:no \
 
 | Protocol | The instance project gives | Has a default |
 | --- | --- | --- |
-| IKEv2 | `MVPN_NAME`, `MVPN_IPV4`, `MVPN_IPV6`, `MVPN_RADIUS_ADDRESS`, `MVPN_RADIUS_SECRET`, `MVPN_POOL_IPV4_IKE`, `MVPN_POOL_IPV6_IKE`, and a ports tree on the host | |
+| IKEv2 | `MVPN_NAME`, `MVPN_IPV4`, `MVPN_IPV6`, `MVPN_RADIUS_ADDRESS`, `MVPN_RADIUS_SECRET`, `MVPN_POOL_IPV4_IKE`, `MVPN_POOL_IPV6_IKE`, `MVPN_CERT_NAME` on a node, and a ports tree on the host | |
 | WireGuard | `MVPN_POOL_IPV4_WIREGUARD`, `MVPN_POOL_IPV6_WIREGUARD` | `MVPN_WIREGUARD_PORT` |
 | AmneziaWG | `MVPN_AMNEZIAWG_PORT`, `MVPN_POOL_IPV4_AMNEZIAWG`, `MVPN_POOL_IPV6_AMNEZIAWG` | the nine `MVPN_AMNEZIAWG_J*`, `_S*` and `_H*` values |
 
 A missing one stops the fragment of its protocol with a message that names it.
 
 On a router with the standard firewall of `myx.common`, IKEv2 clients pass the drop of `10.0.0.0/8` on `wan`: only what IPsec decrypted, from the IKE pool.
+
+Each `MVPN_POOL_IPV6_*` is an IPv6 pool of /95 or wider: a login takes a /96 of it.
+
+## The IKEv2 certificate of a node
+
+A node takes a certificate the host already holds, such as one beaver issues to a router: `/usr/local/etc/nginx/cert/<MVPN_CERT_NAME>.key` and `.crt`, the `.crt` with its whole chain. The deploy puts it where strongSwan reads it by `mvpn-cert <key file> <chain file>`, and `/usr/local/etc/periodic/daily/mvpn-cert` does so again every day, which takes a renewed certificate. The deploy then starts strongSwan and loads its connections. A certificate for `<host>` alone serves clients that connect to `<host>`; one that connects to `ip4.<host>` or `ip6.<host>` needs those names in the certificate. `setup.machine-mvpn` keeps its own certificate, and needs no `MVPN_CERT_NAME`.
 
 ## Server keys
 
@@ -74,7 +80,7 @@ The commands of the rig:
 - `mvpn-mesh-keys.fn.sh <instance project path under source>` reads the public keys of a member from its host into `keys/mvpn-mesh/`, making a key the host lacks. Build after it.
 - `mvpn-mesh-spread.fn.sh <mesh>` brings every member the list of the last build and applies it there.
 - `mvpn-mesh-status.fn.sh <mesh>` says which member holds that list.
-- `MvpnLogin.fn.sh <mesh> <user> <device> [--exit <node host>]` makes a login, or resets the password of one that stands. It runs `mvpn-login` on each node of the group that serves a protocol, with one new password on the input of the connection, and prints the password and the profiles. Where the serving nodes are in several groups, `--exit` says which one.
+- `MvpnLogin.fn.sh <mesh> <user> <device> [--exit <node host>] [--node <node host>]...` makes a login, or resets the password of one that stands. It runs `mvpn-login` on each node of the group that serves a protocol, with one new password on the input of the connection, and prints the password and the profiles. Where the serving nodes are in several groups, `--exit` says which one. With `--node`, once or more, it runs on the named nodes alone: each must serve a protocol, and be in the group of the `--exit` node where one is named.
 
 On a host, `mvpn-login <user> <device> [--exit <node>]`, run as root, does the same for that host alone. It needs the login store of the manager, which `setup.machine-mvpn` installs: a host without it says so and makes nothing.
 
@@ -89,8 +95,9 @@ A deploy applies the lists by itself. A node restarts tinc of the one mesh whose
 - `data/os-commands/mvpn-mesh`, `data/sudoers.d/` — makes a host a member from its list; `mdci` may run it as root.
 - `data/os-commands/mvpn-mesh-key` — the host half of the mesh key command.
 - `data/os-commands/mvpn-login`, `sh-scripts/MvpnLogin.fn.sh` — the two halves of the login command.
+- `data/os-commands/mvpn-cert`, `mvpn-cert.awk` — puts a certificate of the host where strongSwan reads it.
 - `data/mvpn-swanctl/` — the strongSwan templates the IKE fragment fills.
-- `data/ipfw.d/` — one firewall rule file a protocol. The FreeBSD floor places them on every host, and each adds its rules only where its protocol is installed.
+- `data/ipfw.d/` — one firewall rule file a protocol. The FreeBSD floor places them on every host, and each adds its rules only where its protocol is installed. `ipfw-router-mvpn-nat.sh` adds the NAT of a node on a router, known by `/usr/local/etc/ipfw-beaver.sh`: rule 700 passes what goes to the VPN networks, rule 710 sends what leaves them for `wan` to `nat 2`. `mvpn-mesh apply` renews the two on a running firewall, by the lines kept in `/usr/local/etc/mvpn/router-nat.rules`, and fails where either number holds a rule the node did not load. A mesh takes no `port` 655, which the tinc network of a router holds.
 - `data/os-commands/mvpn-keys`, `sh-scripts/mvpn-keys.fn.sh` — the two halves of the key command.
 - `sh-test/` — the checks. Each runs with `bash <file>` and needs no host.
 

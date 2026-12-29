@@ -54,6 +54,10 @@ for meshFile in "$meshCommand" "$meshCommand"-wg0 "$meshCommand"-rows.jq "$meshC
 	sed -e "s|^PATH=|PATH=$checkRoot/bin:$PATH:|" -e "s|/usr/local/etc/|$checkRoot/etc/|g" -e "s|/usr/local/etc\([ \"]\)|$checkRoot/etc\1|g" -e "s|/var/run/|$checkRoot/run/|g" "$meshFile" > "$checkRoot/${meshFile##*/}"
 done
 
+# the command that takes the lists into the firewall is a stub: it says whether the list stood by then
+printf '%s\n' '#!/bin/sh' "[ ! -s \"$checkRoot/etc/mvpn/mesh/fx.json\" ] || echo 'mvpn-mesh-table after the list' >> \"$checkRoot/calls.log\"" > "$checkRoot/mvpn-mesh-table"
+chmod +x "$checkRoot/mvpn-mesh-table"
+
 freshHost() {
 	rm -rf -- "$checkRoot/etc" "$checkRoot/run"
 	mkdir -p "$checkRoot/etc" "$checkRoot/run"
@@ -88,6 +92,7 @@ freshHost
 mkdir -p "$checkRoot/etc/wireguard"
 printf '%s\n' '[Interface]' 'PrivateKey = kept' '#account-one' '[Peer]' 'PublicKey = person' > "$checkRoot/etc/wireguard/wg0.conf"
 check "a node applies its list" 'runApply a.fx.test apply fx <<< "$listFull"'
+check "the firewall takes the list after it stands" 'grep -q -x "mvpn-mesh-table after the list" "$checkRoot/calls.log"'
 check "the list stands on the host as it came" '[ "$( < "$checkRoot/etc/mvpn/mesh/fx.json" )" = "$listFull" ]'
 check "tinc.conf names the host, the port and each other node" '[ "$( < "$checkRoot/etc/tinc/fx/tinc.conf" )" = "# mvpn-mesh fx
 Name = a_fx_test
@@ -257,6 +262,70 @@ mvpn-mesh apply gx listTwo" ]'
 check "the feature requires monit" 'grep -q "^	standard/setup.feature-monit " "$featureRoot/project.inf"'
 # a machine makes the folder of its manager in the first stage, after the fragments of what it requires
 check "the mesh fragment runs in the stage after, where the folder of a manager already stands" 'grep -q "^	image-install:exec-update-after:host/install/feature-mvpn.2.mesh.txt " "$featureRoot/project.inf"'
+# the NAT rules of a node on a router name the subnets of the lists, so apply renews them
+natHost() {
+	nodeHost
+	mkdir -p "$checkRoot/etc/ipfw.d"
+	sed -e "s|/usr/local/etc/|$checkRoot/etc/|g" -e "s|/usr/local/bin/jq|jq|g" "$featureRoot/data/ipfw.d/ipfw-router-mvpn-nat.sh" > "$checkRoot/etc/ipfw.d/ipfw-router-mvpn-nat.sh"
+}
+# from here the stub firewall holds its rules, and refuses an add of rule 710 alone when told to
+cat > "$checkRoot/bin/ipfw" <<-EOF
+	#!/bin/sh
+	echo "ipfw \$*" >> "$checkRoot/calls.log"
+	[ "\${STUB_FAIL:-}" != ipfw ] || exit 1
+	[ "\$1" != -q ] || shift
+	touch "$checkRoot/fw.rules"
+	case "\$1" in
+		list) [ -z "\${2:-}" ] || grep "^\$2 " "$checkRoot/fw.rules" ;;
+		add) shift ; [ "\${STUB_FAIL:-}" != add ] || [ "\$1" != 710 ] || exit 1 ; echo "\$*" >> "$checkRoot/fw.rules" ;;
+		delete) grep -v "^\$2 " "$checkRoot/fw.rules" > "$checkRoot/fw.new" || : ; mv "$checkRoot/fw.new" "$checkRoot/fw.rules" ;;
+	esac
+EOF
+# a router node, its firewall running and holding no rule of 700 or 710
+routerHost() {
+	natHost
+	echo '#!/bin/sh' > "$checkRoot/etc/ipfw-beaver.sh"
+	rm -f "$checkRoot/fw.rules"
+}
+natCalls() { grep -E "^ipfw -q (delete|add 7)" "$checkRoot/calls.log" || : ; }
+natHeld() { grep -E "^7(00|10) " "$checkRoot/fw.rules" || : ; }
+listNext="${listFull//10.2.0.0/10.3.0.0}"
+rulesFull="700 allow ip from any to 10.2.0.0/16,10.255.0.0/24 out
+710 nat 2 ip from 10.2.0.0/16 to any out xmit wan"
+rulesNext="${rulesFull//10.2.0.0/10.3.0.0}"
+
+routerHost
+check "a running router firewall gets the NAT rules of the list, and no restart" 'runApply a.fx.test apply fx <<< "$listFull" && [ "$( natHeld )" = "$rulesFull" ] && ! grep -q "^ipfw -q delete" "$checkRoot/calls.log" && ! grep -q "service ipfw" "$checkRoot/calls.log"'
+check "a second run with the same rules in place touches none" 'runApply a.fx.test apply fx <<< "$listFull" && [ -z "$( natCalls )" ] && [ "$( natHeld )" = "$rulesFull" ]'
+check "a changed list replaces the rules this node loaded" 'runApply a.fx.test apply fx <<< "$listNext" && [ "$( natCalls )" = "ipfw -q delete 700
+ipfw -q delete 710
+ipfw -q add 700 allow ip from any to 10.3.0.0/16,10.255.0.0/24 out
+ipfw -q add 710 nat 2 ip from 10.3.0.0/16 to any out xmit wan" ] && [ "$( natHeld )" = "$rulesNext" ]'
+check "a refused add fails the run and leaves the former list as the applied one" '! STUB_FAIL=add runApply a.fx.test apply fx <<< "$listFull" && [ "$( < "$checkRoot/etc/mvpn/mesh/fx.json" )" = "$listNext" ]'
+check "and the next run loads the rules and records the list" 'runApply a.fx.test apply fx <<< "$listFull" && [ "$( natHeld )" = "$rulesFull" ] && [ "$( < "$checkRoot/etc/mvpn/mesh/fx.json" )" = "$listFull" ]'
+mv "$checkRoot/etc/ipfw.d/ipfw-router-mvpn-nat.sh" "$checkRoot/nat.held"
+check "with no rule file the run fails and the rules stay" '! runApply a.fx.test apply fx <<< "$listNext" && grep -q "^ERROR: mvpn-mesh: .*ipfw-router-mvpn-nat.sh" "$checkRoot/run.out" && [ -z "$( natCalls )" ] && [ "$( natHeld )" = "$rulesFull" ] && [ "$( < "$checkRoot/etc/mvpn/mesh/fx.json" )" = "$listFull" ]'
+mv "$checkRoot/nat.held" "$checkRoot/etc/ipfw.d/ipfw-router-mvpn-nat.sh"
+echo '700 allow tcp from any to any' >> "$checkRoot/fw.rules"
+check "a rule 700 of the router beside the node's own is left, and nothing is changed" '! runApply a.fx.test apply fx <<< "$listNext" && grep -q "^ERROR: mvpn-mesh: rule 700 " "$checkRoot/run.out" && [ -z "$( natCalls )" ] && grep -q -x "700 allow tcp from any to any" "$checkRoot/fw.rules"'
+routerHost
+echo '700 allow tcp from any to any' > "$checkRoot/fw.rules"
+check "a rule 700 where this node loaded none is left, and the run fails" '! runApply a.fx.test apply fx <<< "$listFull" && grep -q "^ERROR: mvpn-mesh: rule 700 " "$checkRoot/run.out" && [ -z "$( natCalls )" ] && [ "$( natHeld )" = "700 allow tcp from any to any" ] && [ ! -e "$checkRoot/etc/mvpn/mesh/fx.json" ]'
+routerHost
+check "a stopped firewall gets none" 'STUB_FAIL=ipfw runApply a.fx.test apply fx <<< "$listFull" && ! grep -q -E "^ipfw -q (delete|add)" "$checkRoot/calls.log"'
+natHost
+check "a host with no beaver firewall script, such as a machine, keeps its rules 700 and 710" 'runApply a.fx.test apply fx <<< "$listFull" && ! grep -q -E "^ipfw -q (delete|add) 7" "$checkRoot/calls.log"'
+
+listMoved="${listFull/\"via\":\"a.fx.test\"/\"via\":\"b-2.fx.test\"}"
+nodeHost
+runApply a.fx.test apply fx <<< "$listFull" || :
+check "a client that stays keeps its route into wg0" 'runApply a.fx.test apply fx <<< "$listFull" && ! grep -q "^route -q delete" "$checkRoot/calls.log"'
+check "a client moved to another node loses its route into wg0, before tinc adds the new one" 'runApply a.fx.test apply fx <<< "$listMoved" && [ "$( grep -e "^route -q delete" -e "^tincd -n fx" "$checkRoot/calls.log" )" = "route -q delete 10.255.0.100/32 -interface wg0
+tincd -n fx -k
+tincd -n fx" ] && grep -q -x "route add 10.255.0.100/32 10.255.0.2" "$checkRoot/etc/tinc/fx/tinc-up"'
+runApply a.fx.test apply fx <<< "$listFull" || :
+check "a client that left the mesh loses its route into wg0" 'runApply a.fx.test apply fx <<< "$meshHead$nodeA,$nodeB},\"clients\":{}}" && [ "$( grep "^route -q delete" "$checkRoot/calls.log" )" = "route -q delete 10.255.0.100/32 -interface wg0" ]'
+
 check "the packages apply reads with are installed by the deploy" 'grep -q "OS_PACKAGES:insert:jq " "$featureRoot/project.inf" && grep -q "OS_PACKAGES:insert:tinc " "$featureRoot/project.inf"'
 
 check "the command parses under sh" 'sh -n "$meshCommand" && sh -n "$meshCommand"-wg0'

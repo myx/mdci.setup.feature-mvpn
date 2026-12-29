@@ -5,6 +5,11 @@
 for inputName in MVPN_NAME MVPN_IPV4 MVPN_IPV6 MVPN_RADIUS_ADDRESS MVPN_RADIUS_SECRET MVPN_POOL_IPV4_IKE MVPN_POOL_IPV6_IKE ; do
 	[ -n "${!inputName:-}" ] || { echo "ERROR: MVPN_IKEV2 is yes and $inputName is not set in the instance project" >&2 ; exit 1 ; }
 done
+# a login takes a /96 of an IPv6 pool, so a pool narrower than /95 holds none
+[[ $MVPN_POOL_IPV6_IKE =~ /([0-9]|[1-8][0-9]|9[0-5])$ ]] || { echo "ERROR: MVPN_POOL_IPV6_IKE is not an IPv6 pool of /95 or wider" >&2 ; exit 1 ; }
+
+# a node takes a certificate the host holds, by the name its project gives. A machine brings its own owner of one
+[ -d "$MDCI_FILES_PATH/mvpn-machine" ] || [ -n "${MVPN_CERT_NAME:-}" ] || { echo "ERROR: MVPN_IKEV2 is yes and MVPN_CERT_NAME is not set in the instance project" >&2 ; exit 1 ; }
 
 # strongSwan is built from ports for its EAPRADIUS option: the host brings the ports tree
 [ -d /usr/ports/security/strongswan ] || { echo "ERROR: MVPN_IKEV2 is yes and the host has no ports tree at /usr/ports/security/strongswan" >&2 ; exit 1 ; }
@@ -57,3 +62,14 @@ mkdir -p /usr/local/etc/mvpn
 	printf '%s\n' "mvpnIkePoolIpv4=$MVPN_POOL_IPV4_IKE" "mvpnIkePoolIpv6=$MVPN_POOL_IPV6_IKE" > "$confTemp"
 	mv -f "$confTemp" /usr/local/etc/mvpn/ike.conf
 )
+
+# the certificate of the host is renewed outside this package: it is taken now, and again every day
+if [ ! -d "$MDCI_FILES_PATH/mvpn-machine" ] ; then
+	mkdir -p /usr/local/etc/periodic/daily
+	printf '#!/bin/sh\n/usr/local/sbin/mvpn-cert %q %q\n' "/usr/local/etc/nginx/cert/$MVPN_CERT_NAME.key" "/usr/local/etc/nginx/cert/$MVPN_CERT_NAME.crt" > /usr/local/etc/periodic/daily/mvpn-cert
+	chmod +x /usr/local/etc/periodic/daily/mvpn-cert
+	/usr/local/etc/periodic/daily/mvpn-cert
+	# strongSwan is started here and takes its connections: a machine does this after its own certificate
+	service strongswan restart > /dev/null 2>&1
+	swanctl --load-all > /dev/null 2>&1
+fi

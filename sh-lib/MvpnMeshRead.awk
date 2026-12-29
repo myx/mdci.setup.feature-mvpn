@@ -5,7 +5,8 @@
 # where a row with both names equal is the project's own.
 # Gives: "<project> <mesh> <json>" rows. Writes nothing and exits 1 when anything is refused.
 # With -v serverMesh=<mesh> it gives the server list of a portal for that mesh instead, as one JSON line.
-# With -v loginMesh=<mesh> and -v loginExit=<host or nothing> it gives "<project> <host>" rows of the nodes a login is for.
+# With -v loginMesh=<mesh> and -v loginExit=<host or nothing> it gives "<project> <host>" rows of the nodes a login is for,
+# or with -v loginNamed=" <host>  <host> " of those hosts alone.
 # Contract: MAGIC.md.
 
 function meshFault(faultText) {
@@ -100,6 +101,8 @@ $1 == $2 && index($3, "mvpn-mesh:") == 1 {
 	if (meshName !~ /^[a-z][a-z0-9-]*$/ || length(meshName) > 14) meshFault($1 ": no mesh name: " $3)
 	else if (index(" network4 network6 port mtu ", " " rowName " ")) {
 		if (!rowReads(rowName, rowValue)) meshFault($1 ": " rowName " is not readable: " rowValue)
+		# a router runs a tinc network of its own on 655
+		else if (rowName == "port" && rowValue + 0 == 655) meshFault($1 ": port 655 is taken by the tinc network of a router: take another")
 		else if ((meshName, rowName) in factText) meshFault("more than one " rowName " of the mesh " meshName ": " factOwner[meshName, rowName] " and " $1)
 		factText[meshName, rowName] = rowValue
 		factOwner[meshName, rowName] = $1
@@ -231,7 +234,8 @@ END {
 		listText[listName] = "{\"mesh\":{\"name\":\"" meshName "\",\"group\":\"" groupName "\",\"network4\":\"" factText[meshName, "network4"] "\",\"network6\":\"" factText[meshName, "network6"] "\",\"port\":\"" factText[meshName, "port"] "\",\"mtu\":\"" factText[meshName, "mtu"] "\"},\"tinc\":{" tincText "},\"clients\":{" clientText "}}"
 	}
 	if (faultCount) exit 1
-	# a login is for the deployed nodes of one group that serve a protocol; the exit node, of that group, may be external
+	# a login is for the deployed nodes of one group that serve a protocol, or for the serving nodes that are named;
+	# the exit node, of their group, may be external
 	if (loginMesh != "") {
 		for (memberNo = 1 ; memberNo <= memberCount ; memberNo++) {
 			memberKey = memberList[memberNo]
@@ -240,15 +244,22 @@ END {
 			hostGroup[memberRow[memberKey, "member"]] = memberGroup[memberKey]
 			if (memberProto[memberKey] == "") continue
 			loginKey[++loginCount] = memberKey
+			servingHost[memberRow[memberKey, "member"]] = 1
 			if (!(memberGroup[memberKey] in groupServes)) { groupServes[memberGroup[memberKey]] = 1 ; servingGroups++ ; loginGroup = memberGroup[memberKey] ; }
 		}
 		if (loginExit != "") {
 			if (!(loginExit in hostGroup)) { meshFault("no node " loginExit " in the mesh " loginMesh) ; exit 1 ; }
 			loginGroup = hostGroup[loginExit]
-		} else if (servingGroups > 1) { meshFault("the serving nodes of the mesh " loginMesh " are in several groups: name an exit node") ; exit 1 ; }
+		} else if (loginNamed == "" && servingGroups > 1) { meshFault("the serving nodes of the mesh " loginMesh " are in several groups: name an exit node") ; exit 1 ; }
+		for (namedNo = split(loginNamed, namedList, " ") ; namedNo ; namedNo--) {
+			if (!(namedList[namedNo] in servingHost)) meshFault("no serving node " namedList[namedNo] " in the mesh " loginMesh)
+			else if (loginExit != "" && hostGroup[namedList[namedNo]] != loginGroup) meshFault(namedList[namedNo] " is not in the group of the exit node " loginExit)
+		}
+		if (faultCount) exit 1
 		for (loginNo = 1 ; loginNo <= loginCount ; loginNo++) {
 			split(loginKey[loginNo], keyPart, " ")
-			if (memberGroup[loginKey[loginNo]] == loginGroup) print keyPart[1] " " memberRow[loginKey[loginNo], "member"]
+			hostName = memberRow[loginKey[loginNo], "member"]
+			if (loginNamed != "" ? index(loginNamed, " " hostName " ") : memberGroup[loginKey[loginNo]] == loginGroup) print keyPart[1] " " hostName
 		}
 		exit 0
 	}

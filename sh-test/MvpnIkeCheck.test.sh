@@ -14,7 +14,7 @@ featureRoot="$( cd "$( dirname "$0" )/.." && pwd )"
 checkRoot="$( mktemp -d "$featureRoot/sh-test/MvpnIkeCheck.XXXXXX" )"
 trap 'rm -rf -- "$checkRoot"' EXIT
 mkdir -p "$checkRoot/bin" "$checkRoot/etc/swanctl" "$checkRoot/etc/strongswan.d/charon"
-for stubName in sysrc service make ; do
+for stubName in sysrc service make mvpn-cert swanctl ; do
 	printf '%s\n' '#!/bin/sh' "echo \"$stubName \$*\" >> \"$checkRoot/calls.log\"" > "$checkRoot/bin/$stubName"
 done
 printf '%s\n' '#!/bin/sh' "echo \"pkg \$*\" >> \"$checkRoot/calls.log\"" '[ "$1" != query ] || echo "${STUB_PKG_QUERY:-1}"' > "$checkRoot/bin/pkg"
@@ -34,7 +34,7 @@ runIke() {
 	: > "$checkRoot/calls.log"
 	{
 		echo "( set -e ; eval \"\$( cat << 'BLK_CHECK'"
-		sed -e "s|/usr/local/etc/|$checkRoot/etc/|g" -e "s|/usr/ports/|$checkRoot/ports/|g" "$featureRoot/host/install/feature-mvpn.1.ike.txt"
+		sed -e "s|/usr/local/etc/|$checkRoot/etc/|g" -e "s|/usr/ports/|$checkRoot/ports/|g" -e "s|/usr/local/sbin/|$checkRoot/bin/|g" "$featureRoot/host/install/feature-mvpn.1.ike.txt"
 		echo
 		echo 'BLK_CHECK'
 		echo ')" )'
@@ -50,7 +50,8 @@ connectionNames() {
 	sed -n 's/^    \(ike[12]-[a-z0-9]*\) {$/\1/p' "$checkRoot/etc/swanctl/swanctl.conf" | tr '\n' ' '
 }
 
-ikeWords="MVPN_NAME=vpn.example.test MVPN_IPV4=192.0.2.1 MVPN_IPV6=2001:db8::1 MVPN_RADIUS_ADDRESS=127.0.0.1 MVPN_POOL_IPV4_IKE=10.0.0.0/16 MVPN_POOL_IPV6_IKE=fd00::/80"
+ikeWords="MVPN_NAME=vpn.example.test MVPN_IPV4=192.0.2.1 MVPN_IPV6=2001:db8::1 MVPN_RADIUS_ADDRESS=127.0.0.1 MVPN_POOL_IPV4_IKE=10.0.0.0/16 MVPN_POOL_IPV6_IKE=fd00::/80 MVPN_CERT_NAME=vpn"
+certCall="mvpn-cert $checkRoot/etc/nginx/cert/vpn.key $checkRoot/etc/nginx/cert/vpn.crt"
 
 check "the IKE switch no ends well, installs and writes nothing" 'runIke MVPN_IKEV2=no && [ ! -s "$checkRoot/calls.log" ] && [ ! -e "$checkRoot/etc/swanctl/swanctl.conf" ] && [ ! -e "$checkRoot/etc/mvpn" ]'
 check "a leftover MVPN_IKEV1=yes turns nothing on" 'runIke MVPN_IKEV2=no MVPN_IKEV1=yes $ikeWords MVPN_RADIUS_SECRET=one && [ ! -s "$checkRoot/calls.log" ] && [ ! -e "$checkRoot/etc/swanctl/swanctl.conf" ] && [ ! -e "$checkRoot/etc/mvpn" ]'
@@ -100,6 +101,23 @@ for inputName in $( printf '%s\n' $ikeWords | sed 's/=.*$//' ) MVPN_RADIUS_SECRE
 	check "IKE without $inputName stops and names it" '! runIke MVPN_IKEV2=yes $( printf "%s\n" $ikeWords MVPN_RADIUS_SECRET=one | grep -v "^$inputName=" ) && grep -q "ERROR: MVPN_IKEV2 is yes and $inputName is not set" "$checkRoot/run.out" && [ ! -s "$checkRoot/calls.log" ]'
 done
 
+check "a node runs mvpn-cert with the key and chain of the named certificate" 'runIke MVPN_IKEV2=yes $ikeWords MVPN_RADIUS_SECRET=one && grep -q -x "$certCall" "$checkRoot/calls.log"'
+check "and every day again, so a renewed certificate is taken" ': > "$checkRoot/calls.log" && "$checkRoot/etc/periodic/daily/mvpn-cert" && [ "$( cat "$checkRoot/calls.log" )" = "$certCall" ]'
+check "a node then starts strongSwan and loads its connections" 'runIke MVPN_IKEV2=yes $ikeWords MVPN_RADIUS_SECRET=one && [ "$( tail -3 "$checkRoot/calls.log" )" = "$certCall
+service strongswan restart
+swanctl --load-all" ]'
+for badPool in fd00::/96 fd00::/128 fd00:: ; do
+	check "an IKE pool narrower than /95 is refused before anything is installed: $badPool" '! runIke MVPN_IKEV2=yes $ikeWords MVPN_RADIUS_SECRET=one MVPN_POOL_IPV6_IKE=$badPool && grep -q -x "ERROR: MVPN_POOL_IPV6_IKE is not an IPv6 pool of /95 or wider" "$checkRoot/run.out" && [ ! -s "$checkRoot/calls.log" ]'
+done
+check "an IKE pool of /95 is taken" 'runIke MVPN_IKEV2=yes $ikeWords MVPN_RADIUS_SECRET=one MVPN_POOL_IPV6_IKE=fd00::/95'
+
+# the machine package has its own certificate owner, known by the files it brings
+mkdir -p "$checkRoot/files/mvpn-machine"
+cp -R "$featureRoot/data/mvpn-swanctl" "$checkRoot/files/"
+rm -rf "$checkRoot/etc/periodic"
+check "a machine needs no certificate name, and the feature runs no mvpn-cert there" 'runIke MVPN_IKEV2=yes $ikeWords MVPN_CERT_NAME= MVPN_RADIUS_SECRET=one MDCI_FILES_PATH="$checkRoot/files" && ! grep -q "^mvpn-cert" "$checkRoot/calls.log" && [ ! -e "$checkRoot/etc/periodic" ]'
+
+check "nor does the feature start strongSwan there, which the machine does after its certificate" 'runIke MVPN_IKEV2=yes $ikeWords MVPN_CERT_NAME= MVPN_RADIUS_SECRET=one MDCI_FILES_PATH="$checkRoot/files" && ! grep -q -e "strongswan restart" -e "^swanctl" "$checkRoot/calls.log"'
 check "no file of the feature that a build or a host reads names IKEv1 or XAuth" '! grep -r -q -i -E "ikev1|ike1|xauth" "$featureRoot/builders" "$featureRoot/data" "$featureRoot/host" "$featureRoot/sh-lib" "$featureRoot/project.inf"'
 check "the feature runs the IKE fragment" 'grep -q -F "image-install:exec-update-before:host/install/feature-mvpn.1.ike.txt" "$featureRoot/project.inf"'
 check "the feature stages and places its templates" 'grep -q -F "image-prepare:sync-source-files:.:data/mvpn-swanctl:mvpn-swanctl" "$featureRoot/project.inf" && grep -q -F "image-install:deploy-sync-files:mvpn-swanctl:/usr/local/mdci-files/mvpn-swanctl" "$featureRoot/project.inf"'

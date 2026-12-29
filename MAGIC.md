@@ -63,4 +63,4 @@ Maintainer notes. Users read `README.md`. How the packages compose: `../MAGIC.md
 - The mesh fragment is `exec-update-after`: a machine makes the manager folder in the first stage, after the fragments of the feature.
 - `tinc` and `jq` come by `OS_PACKAGES`. `setup.feature-tincd` is not required: its fragment fails where `TINCD_NETWORK_NAME` is unset.
 - `sh-lib/MvpnMeshRead.awk` with `-v serverMesh=<mesh>` prints the portal server list instead of the member lists, so `MvpnServerList.fn.sh` reads the rows under the same checks as the build.
-- `sh-lib/MvpnMeshRead.awk` with `-v loginMesh=` prints the nodes a login is for, for `MvpnLogin.fn.sh`.
+- `sh-lib/MvpnMeshRead.awk` with `-v loginMesh=` prints the nodes a login is for, for `MvpnLogin.fn.sh`. `-v loginNamed=`, the `--node` hosts, narrows them to those alone.

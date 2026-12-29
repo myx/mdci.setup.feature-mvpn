@@ -148,6 +148,7 @@ refuses "a client with no WireGuard node in its group is refused" "fx/client: no
 refuses "a client of a node with no WireGuard key file is refused" "fx/node-a: no key file keys/mvpn-mesh/fx.wg.pub" 'rm "$checkRoot/source/fx/node-a/keys/mvpn-mesh/fx.wg.pub"'
 refuses "two WireGuard nodes and no via row are refused" "fx/client: name one node with mvpn-mesh:fx:via:<host>" 'addRow fx/node-b $contextSet:MVPN_WIREGUARD:define:yes'
 refuses "a member of a mesh no project declares is refused" "fx/node-b: no project declares the mesh nomesh" 'addRow fx/node-b mvpn-mesh:nomesh:member:b.fx.test'
+refuses "a mesh port of 655 is refused, which the tinc network of a router holds" "fx/mesh: port 655 is taken by the tinc network of a router: take another" 'breakRow fx/mesh port:656 port:655'
 refuses "a value the shell would read is refused" "fx/node-b: ip4 is not readable" 'addRow fx/node-b "$meshRow:ip4:\$(id)"'
 
 fixAll

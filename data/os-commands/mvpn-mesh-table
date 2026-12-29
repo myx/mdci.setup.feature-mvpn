@@ -1,0 +1,19 @@
+#!/bin/sh
+# mvpn-mesh-table: fills the ipfw table mvpnMesh from the mesh lists mvpn-mesh applied, with each mesh
+# network and the own subnet of this host there. Where no such table stands, does nothing. Run as root.
+
+[ -z "${LC_ALL:-}" ] || { LANG="$LC_ALL" ; export LANG ; unset LC_ALL ; } ; LC_COLLATE=C ; export LC_COLLATE
+set -e
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
+export PATH
+
+ipfw -q table mvpnMesh info > /dev/null 2>&1 || exit 0
+ipfw -qf table mvpnMesh flush
+for meshList in /usr/local/etc/mvpn/mesh/*.json ; do
+	[ -s "$meshList" ] || continue
+	meshNets="$( jq -r --arg ownHost "$( hostname )" '.mesh.network4, .mesh.network6, (.tinc[$ownHost] // {} | .subnet, .subnet6) | select(. != null and . != "")' "$meshList" )"
+	for meshNet in $meshNets ; do
+		# two meshes may name one subnet of this host: the second add finds it there
+		ipfw -q table mvpnMesh add "$meshNet" || :
+	done
+done

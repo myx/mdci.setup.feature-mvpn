@@ -98,13 +98,20 @@ check "a node that does not answer is named, the others are still served, and th
 : > "$checkRoot/down-node-b"
 check "where no node answers no password is printed" '! runRig fx bob phone && ! grep -q generated "$checkRoot/run.out"'
 rm -f "$checkRoot/down-node-a" "$checkRoot/down-node-b"
-for badWords in "fx bob" "fx bob phone extra" "fx bob;id phone" "fx bob ../phone" "fx bob phone --exit" "fx bob phone --exit a;id" ; do
+check "with a node named the login is made on that node alone" 'runRig fx bob phone --node b.fx.test && [ "$( cat "$checkRoot/calls.log" )" = "ShellTo.fn.sh --ssh-user mdci ns/node-b --execute-command sudo -n /usr/local/sbin/mvpn-login bob phone --password-stdin" ] && grep -q -x "password: generated-2" "$checkRoot/run.out"'
+check "every named node is served, with the exit node" 'runRig fx bob phone --node a.fx.test --exit out.other.test --node b.fx.test && [ "$( grep -c -- "mvpn-login bob phone --exit out.other.test --password-stdin$" "$checkRoot/calls.log" )" = 2 ]'
+for badNode in q.fx.test c.fx.test out.other.test none.fx.test ; do
+	check "a named node that takes no login is refused, and no host is reached: $badNode" '! runRig fx bob phone --node a.fx.test --node $badNode && grep -q "no serving node $badNode in the mesh fx" "$checkRoot/run.out" && [ ! -s "$checkRoot/calls.log" ]'
+done
+for badWords in "fx bob" "fx bob phone extra" "fx bob;id phone" "fx bob ../phone" "fx bob phone --exit" "fx bob phone --exit a;id" "fx bob phone --node" "fx bob phone --node a;id" "fx bob phone --other a.fx.test" "fx bob phone --exit a.fx.test --exit b.fx.test" ; do
 	check "these words are refused before any host is reached: $badWords" '! runRig $badWords && grep -q ERROR "$checkRoot/run.out" && [ ! -s "$checkRoot/calls.log" ]'
 done
 
 meshRows ns/far f.fx.test two node 6 WIREGUARD >> "$checkRoot/rows"
 check "where the serving nodes are in several groups and no exit node is named, it stops and says so" '! runRig fx bob phone && grep -q "several groups" "$checkRoot/run.out" && [ ! -s "$checkRoot/calls.log" ]'
 check "the exit node then says which group the login is for" 'runRig fx bob phone --exit f.fx.test && [ "$( grep -c . "$checkRoot/calls.log" )" = 1 ] && grep -q " ns/far " "$checkRoot/calls.log"'
+check "named nodes need no exit node where there are several groups" 'runRig fx bob phone --node f.fx.test && [ "$( grep -c . "$checkRoot/calls.log" )" = 1 ] && grep -q " ns/far " "$checkRoot/calls.log"'
+check "a named node outside the group of the exit node is refused, and no host is reached" '! runRig fx bob phone --node a.fx.test --exit f.fx.test && grep -q "a.fx.test is not in the group of the exit node f.fx.test" "$checkRoot/run.out" && [ ! -s "$checkRoot/calls.log" ]'
 
 echo "$failCount failed"
 [ "$failCount" = 0 ]

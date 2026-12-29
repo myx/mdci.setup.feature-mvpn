@@ -165,6 +165,13 @@ EOF
 $meshRows
 EOF
 	chmod 754 "$stageDir/tinc-up" "$stageDir/tinc-down"
+	# the route into wg0 of a client that left this node, which the former tinc-up names, goes before tinc adds its new one
+	if [ -f "$tincDir/tinc-up" ] ; then
+		while read -r rowKind rowName routeNet routeFlag routeFace ; do
+			[ "$rowKind $rowName $routeFlag $routeFace" = "route add -interface wg0" ] || continue
+			grep -q -x -F "route add $routeNet -interface wg0" "$stageDir/tinc-up" || route -q delete "$routeNet" -interface wg0 > /dev/null 2>&1 || :
+		done < "$tincDir/tinc-up"
+	fi
 	if [ "$( cd "$tincDir" && cat tinc.conf tinc-up tinc-down hosts/* 2> /dev/null || : )" != "$( cd "$stageDir" && cat tinc.conf tinc-up tinc-down hosts/* )" ] ; then
 		: > "$meshStamp"
 		# tinc.conf goes first: it carries the mark that the folder is of this mesh
@@ -261,4 +268,39 @@ fi
 mkdir -p /usr/local/etc/mvpn/mesh
 printf '%s\n' "$meshList" > "/usr/local/etc/mvpn/mesh/$meshName.json.new"
 chmod 644 "/usr/local/etc/mvpn/mesh/$meshName.json.new"
+
+# a running firewall of a router node takes the NAT rules before the list is installed: a load that fails leaves the host behind
+if [ -s /usr/local/etc/ipfw-beaver.sh ] && command -v ipfw > /dev/null 2>&1 && ipfw -q list > /dev/null 2>&1 ; then
+	[ -s /usr/local/etc/ipfw.d/ipfw-router-mvpn-nat.sh ] || { echo "ERROR: mvpn-mesh: no rule file /usr/local/etc/ipfw.d/ipfw-router-mvpn-nat.sh" >&2 ; exit 1 ; }
+	natLists=
+	for natList in /usr/local/etc/mvpn/mesh/*.json ; do
+		[ ! -s "$natList" ] || [ "$natList" = "/usr/local/etc/mvpn/mesh/$meshName.json" ] || natLists="$natLists $natList"
+	done
+	natLines="$( fwcmd=echo ; mvpnNatLists="/usr/local/etc/mvpn/mesh/$meshName.json.new$natLists" ; . /usr/local/etc/ipfw.d/ipfw-router-mvpn-nat.sh )"
+	natHeld="$( cat /usr/local/etc/mvpn/router-nat.rules 2> /dev/null || : )"
+	natChange=
+	[ "$natLines" = "$natHeld" ] || natChange=yes
+	# rules are deleted by number: a number that holds more than this node loaded there is not touched
+	for natRule in 700 710 ; do
+		ruleCount="$( ipfw list "$natRule" 2> /dev/null | grep -c . || : )"
+		case "$natHeld" in (*"add $natRule "*) ownCount=1 ;; (*) ownCount=0 ;; esac
+		[ "$ruleCount" -le "$ownCount" ] || { echo "ERROR: mvpn-mesh: rule $natRule holds a rule this node did not load: nothing is changed" >&2 ; exit 1 ; }
+		[ "$ruleCount" -eq "$ownCount" ] || natChange=yes
+	done
+	if [ -n "$natChange" ] ; then
+		for natRule in 700 710 ; do
+			! ipfw list "$natRule" > /dev/null 2>&1 || ipfw -q delete "$natRule"
+		done
+		# recorded before the adds: a run that stops between them deletes what did load
+		printf '%s\n' "$natLines" > /usr/local/etc/mvpn/router-nat.rules
+		while read -r natLine ; do
+			[ -z "$natLine" ] || ipfw -q $natLine
+		done <<EOF
+$natLines
+EOF
+	fi
+fi
+
 mv -f "/usr/local/etc/mvpn/mesh/$meshName.json.new" "/usr/local/etc/mvpn/mesh/$meshName.json"
+# a running firewall of a machine takes the mesh networks now
+"${0%/*}/mvpn-mesh-table"
